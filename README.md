@@ -1,0 +1,176 @@
+# w-dwdata-twexch
+A download, storage and resume tool for daily public reports of Taiwan's exchanges (TWSE institutional and margin trading; TAIFEX futures daily quotes and futures institutional trading).
+
+![language](https://img.shields.io/badge/language-JavaScript-orange.svg) 
+[![npm version](http://img.shields.io/npm/v/w-dwdata-twexch.svg?style=flat)](https://npmjs.org/package/w-dwdata-twexch) 
+[![license](https://img.shields.io/npm/l/w-dwdata-twexch.svg?style=flat)](https://npmjs.org/package/w-dwdata-twexch) 
+[![npm download](https://img.shields.io/npm/dt/w-dwdata-twexch.svg)](https://npmjs.org/package/w-dwdata-twexch) 
+[![npm download](https://img.shields.io/npm/dm/w-dwdata-twexch.svg)](https://npmjs.org/package/w-dwdata-twexch) 
+[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-dwdata-twexch.svg)](https://www.jsdelivr.com/package/npm/w-dwdata-twexch)
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-twexch/global.html).
+
+## Installation
+
+### Using npm(ES6 module):
+```alias
+npm i w-dwdata-twexch
+```
+
+Node.js 18 or later (built-in `fetch`). Runtime dependencies: `wsemi` and `w-dwdata-source` (the family's shared base: requests, throttling, retry, unit files, the unit loop, sync and option reading). This package supplies the exchange-specific hooks (`src/sources/twse/`, `src/sources/taifex/`) and the entry functions. Decoding TAIFEX responses uses `TextDecoder('big5')`, which needs a Node.js build with full ICU (the official builds have it).
+
+#### Example:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-dwdata-twexch/blob/master/g-twse.mjs)]
+```alias
+import WDwdataTwexch from 'w-dwdata-twexch'
+
+async function test() {
+
+    let wd = WDwdataTwexch()
+
+    //補抓並逐日存檔(已存之日不重抓), 三大法人買賣超與融資融券
+    let res = await wd.saveData('twse', ['instStock', 'marginStock', 'marginMarket'], { dayStart: '2026-11-02', useShowLog: true })
+    console.log(res.status, res.nSaved, res.failed, res.missing)
+
+    //讀取(不連網)
+    let r = await wd.readData('twse', 'instStock', '2330', { dayStart: '2026-11-02' })
+    console.log(r.rows[0], r.missingDays)
+    // => { time: '2026-11-02T00:00:00', code: '2330', name: '台積電', foreignBuy: null, ..., totalNet: ... } []
+
+    //期交所: 臺股期貨之每日行情(每月一個請求)與三大法人; 主力月份之連續日線
+    await wd.saveData('taifex', [{ dataset: 'futures', code: 'TX' }, { dataset: 'instFutures', code: 'TXF' }], { dayStart: '2026-07-01' })
+    let f = await wd.readData('taifex', { dataset: 'futures', code: 'TX' }, null, { dayStart: '2026-07-01' })
+    console.log(wd.aggregateFutures(f.rows)[0])
+    // => { time: '2026-07-01T00:00:00', open: 47516, high: 47695, low: 46895, close: 47231, volume: 58925, openInterest: 109005, month: '202607' }
+
+}
+test()
+```
+
+## API
+
+`WDwdataTwexch()` returns an object with exactly these keys:
+
+| Key | Signature | Returns |
+|---|---|---|
+| `downloadData` | `(dataset, timeStart, timeEnd, opt)` | `Promise` → rows (array, ascending by day) or `undefined` when any request fails |
+| `saveData` | `(name, dataset or array of datasets, opt)` | `Promise` → result object of `w-dwdata-source` (see below) |
+| `syncData` | `(name, dataset or array of datasets, opt)` | `{ run, stop }` (periodic `saveData`, default every 6 hours) |
+| `readData` | `(name, dataset, symbol, opt)` | `Promise` → `{ rows, missingDays }` (reads stored files only, asynchronous file reads) |
+| `aggregateFutures` | `(rows)` | continuous daily bars of the dominant month from rows of `futures` (pure function; see below) |
+
+`dataset` is a dataset name string, or an object `{ dataset, code }`. The TWSE datasets take no code (giving `code` is rejected); the TAIFEX datasets require `{ dataset, code }` (`'futures'` without a code is rejected). `saveData`/`syncData` also take a non-empty array (TWSE and TAIFEX datasets may be mixed); datasets sharing one report (`marginStock`, `marginMarket`) are fetched once per day.
+
+## Datasets (TWSE, listed securities only)
+
+| `dataset` | Report (after `https://www.twse.com.tw/rwd/zh/`) | Rows per day | Unit | Earliest day |
+|---|---|---|---|---|
+| `instStock` | `fund/T86?date=YYYYMMDD&selectType=ALLBUT0999&response=json` (excludes warrants) | one per code | shares | 2012-05-02 |
+| `instMarket` | `fund/BFI82U?type=day&dayDate=YYYYMMDD&response=json` | one | NTD | 2004-04-07 |
+| `marginStock` | `marginTrading/MI_MARGN?date=YYYYMMDD&selectType=ALL&response=json` (融資融券彙總) | one per code | trading units | 2001-01-02 |
+| `marginMarket` | same report (信用交易統計) | one | trading units; `marginAmount*` in thousand NTD | 2001-01-02 |
+
+Trading days come from `afterTrading/FMTQIK` (one request per month; Saturday trading days included). Each row's `time` is `'YYYY-MM-DDT00:00:00'` (Taipei date), the same format as the daily bars of `w-dwdata-twstock`, so rows can be aligned by `time`.
+
+Row keys (a key whose column does not exist in that period is `null`; cells that are not integers such as `--` are `null`; keys of different definitions are never merged):
+
+- `instStock`: `time, code, name`, then `foreignBuy/Sell/Net` (外資, 2012-05-02 ~ 2017-12-15), `foreignMainlandExDealerBuy/Sell/Net` (外陸資, excluding foreign dealers, since 2017-12-18), `foreignDealerBuy/Sell/Net` (外資自營商, since 2017-12-18), `trustBuy/Sell/Net`, `dealerBuy/Sell` (until 2014-11-28), `dealerNet`, `dealerSelfBuy/Sell/Net`, `dealerHedgeBuy/Sell/Net` (since 2014-12-01), `totalNet`.
+- `instMarket`: `time`, and `Buy/Sell/Net` of `dealer`, `dealerSelf`, `dealerHedge`, `trust`, `foreign` (外資), `foreignMainland` (外資及陸資), `foreignMainlandExDealer` (外資及陸資(不含外資自營商)), `foreignDealer` (外資自營商), `total`.
+- `marginStock`: `time, code, name, marginBuy, marginSell, marginRedeem, marginPrev, marginBalance, marginLimit, shortBuy, shortSell, shortRedeem, shortPrev, shortBalance, shortLimit, offset, note`.
+- `marginMarket`: `time`, and `Buy/Sell/Redeem/Prev/Balance` of `margin`, `short`, `marginAmount`.
+
+To compare foreign investors across 2017-12-18, combine the keys explicitly (e.g. `foreignMainlandExDealerNet + foreignDealerNet` against `foreignNet`); the package does not do it for you.
+
+## Datasets (TAIFEX)
+
+| `dataset` | Form (POST, after `https://www.taifex.com.tw/cht/3/`) | `code` | Unit of request and storage | Earliest |
+|---|---|---|---|---|
+| `futures` | `futDataDown` (期貨每日交易行情; `down_type=1`, `commodity_id`, `queryStartDate`, `queryEndDate`) | a contract code, `'TX'`, `'MTX'`, … (letters and digits, 1–6, starting with a letter; case-insensitive; `'ALL'` is not accepted) | code × calendar month | TX 1998-07-21, MTX 2001-04-09; other codes from 1998-07-21 |
+| `instFutures` | `futContractsDateDown` (三大法人-區分各期貨契約; `commodityId`) | a product code, `'TXF'`, `'MXF'`, … (letters and digits, 1–8), or `'ALL'` (all products) | code × calendar month | the source keeps only the last 3 years (rolling window) |
+
+The responses are Big5 (MS950) CSV attachments; errors and "no data" come as HTTP 200 pages with `alert("…")`. Rows (ascending by day; within a day the source's order):
+
+- `futures`: `time, code, month, session, open, high, low, close, change, changePct, volume, settle, openInterest, lastBid, lastAsk, historyHigh, historyLow, halted, spreadVolume` — `month` is the contract month (`'202607'`), a weekly contract (`'202607W1'`) or a spread (`'202607/202608'`); `session` is `'regular'` (一般) or `'after'` (盤後, the night session; its `settle` and `openInterest` are `null`); `'-'` in the source is `null`; `changePct` is in percent (`'0.97%'` → `0.97`); `halted` keeps the source text (measured always empty). Rows with the same day, month and session but different values do exist in the source and are all kept.
+- `instFutures`: `time, product, investor, tradeLong, tradeLongAmount, tradeShort, tradeShortAmount, tradeNet, tradeNetAmount, oiLong, oiLongAmount, oiShort, oiShortAmount, oiNet, oiNetAmount` — `product` (商品名稱) and `investor` (`'自營商'`, `'投信'`, `'外資及陸資'`) are the source's Chinese text; contracts in lots, amounts in thousand NTD. For a code other than `'ALL'`, a response with more than one product (or, for `'TXF'`/`'MXF'`, another product than `'臺股期貨'`/`'小型臺指期貨'`) is rejected as unknown format.
+
+`aggregateFutures(rows)` turns `futures` rows of one code into `{ time, open, high, low, close, volume, openInterest, month }` per day: regular session and single contract months only (no weeklies, no spreads, no night session); OHLC of the **dominant month** (the month with the largest volume whose OHLC are all positive; equal volumes take the earlier month, so the result does not depend on row order); `volume` and `openInterest` summed over all single months (`null` as 0); days whose sums are not positive are skipped. "Dominant" is not "nearest to expiry".
+
+## Storage
+
+`saveData` writes one unit per report per trading day (unit files of `w-dwdata-source`):
+
+```
+<opt.fdData>/<name>/twse/<report>/<YYYY>/<YYYY-MM-DD>.body.gz    response bytes as received, gzip-compressed (identical after gunzip)
+<opt.fdData>/<name>/twse/<report>/<YYYY>/<YYYY-MM-DD>.head.json  { v: 2, source, report, unit, state, fmt: 'json', endpoint, fetchedAt, size, sha256 }
+<opt.fdData>/<name>/twse/FMTQIK/<YYYY>/<YYYY-MM>.json              trading calendar of finished months (response as received)
+```
+
+TAIFEX datasets write one unit per dataset, code and calendar month:
+
+```
+<opt.fdData>/<name>/taifex/futures/<code>/<YYYY>/<YYYY-MM>.body.gz        the month's response as received (Big5 CSV, or the alert page of a no-data marker)
+<opt.fdData>/<name>/taifex/instFutures/<code>/<YYYY>/<YYYY-MM>.body.gz    same, for institutional trading ('ALL' is its own folder)
+… .head.json                                                               { v: 2, source: 'taifex', report: '<dataset>/<code>', unit: 'YYYY-MM', state, fmt: 'raw', endpoint, fetchedAt, size, sha256 }
+```
+
+The body is written first and the header last (both atomic); a body without a header counts as not saved. `state` is `'data'`, or a no-data marker `'unconfirmed'` / `'notListed'` (TAIFEX: `'unconfirmed'` only). Measured size of one day (2026-11-27): T86 196,421 → 55,511 bytes, MI_MARGN 129,346 → 38,639 bytes, BFI82U 1,769 → 1,132 bytes; one month of TX futures (2026-11, 544 rows) 48,781 bytes before gzip.
+
+## Behaviour of saveData
+
+- A stored unit is skipped only when its header matches (size, SHA-256 of the body, the endpoint in use) **and** its content parses with a known complete column set and the requested date; broken or partial files, and files saved from another endpoint, are fetched again.
+- TWSE: only days past the publication grace are requested (`opt.timeGrace`, default 24 hours after the day's 00:00 Taipei, i.e. from the next day); others are counted in `nPending`. `opt.timeGrace` does not apply to TAIFEX (see below).
+- A failed day (including unknown format) goes into `failed` and the other days continue; the next call fetches it again. Rate limiting or blocking (HTTP 429/403 after retries, a `Retry-After` longer than `opt.timeRetryMax`, or a suspected block page — a non-JSON body or a redirect — after retries) and `opt.netFailTimes` consecutive connection failures stop further requests **to the same host only**; skipped units are listed as `notRequested`. Redirects are never followed.
+- Empty responses: a trading day past the grace with `很抱歉…` is stored as an `'unconfirmed'` marker and listed in `missing` (not refetched automatically; `opt.recheckMissing: true` rechecks it); `查詢日期小於…` is stored as `'notListed'` (final); `查詢日期大於…` is not stored and listed in `unavailable`. A past month whose trading calendar returns no data is a failure (not "no trading days"); its `failed` entry has the month as `unit` and a kind prefixed with `calendar-`.
+- Commit by keys (`replace`): the keys of a unit are its codes (T86), its row names (BFI82U) or both (MI_MARGN). A refetched response whose keys do not cover the stored keys (fewer codes, or the same count with a code swapped) keeps the stored file and is listed in `shrunk` (`status` becomes `'anomaly'`); a response identical to the stored body is not rewritten (`nUnchanged`). To accept a legitimate removal at the source, delete that unit's `.head.json` and `.body.gz` and save again.
+- `opt.refetchDays` (days; the calendar of their months is fetched again too) and `opt.refetchRecent` (most recent N trading days) refetch stored units, e.g. to pick up later corrections by the source. For TAIFEX datasets the unit is a month: a day in `opt.refetchDays` refetches its month, and `opt.refetchRecent` counts months.
+
+TAIFEX specifics:
+
+- One request per code per month, covering the month from its first day (or the code's earliest day, or the start of the 3-year window) to its last day or today (Taipei), whichever is earlier; the response contains whatever of today is already published (no publication grace; `opt.timeGrace` is not used). A request whose start is after its end or in the future is never sent (the source answers such a request with HTTP 520 after about 40 seconds); an HTTP 520 that still comes back is not retried.
+- The current month and the previous month are refetched on every call (data of a month's last days may only be fetched in the next month); older months are fetched once and then skipped while their file is valid. The commit by keys applies: the keys are the rows' identity (day, month, session for `futures`; day, product, investor for `instFutures`), so a refetched month with fewer rows keeps the stored file and is listed in `shrunk`.
+- Empty responses (a header-only CSV, or `查無資料`): in the current month nothing is written (`nPending`); in a finished month an `'unconfirmed'` marker is written and listed in `missing` (`opt.recheckMissing: true` rechecks it). A temporary empty answer for a finished month also becomes a marker, so watch `missing`. Months of `instFutures` that lie wholly before the 3-year window are not requested and are listed in `unavailable`; the window's first month is requested from the window's start (a `日期時間錯誤` there is also `unavailable`).
+- Months before a known code's first day (TX 1998-07-21, MTX 2001-04-09) are not requested; for other codes `opt.dayStart` defaults to 1998-07-21, so a mistyped code produces one `'unconfirmed'` marker per finished month; for `instFutures` an unknown product code gets `查無資料` (the source does not tell it from a holiday), so each month of the window becomes a marker — check a new code with `downloadData` or a short `opt.dayStart` first.
+- A failed month (unknown format, including a CSV with a truncated row after retries; HTTP 520) goes into `failed` and the other months continue. A non-CSV page without an alert (including an empty body; a suspected block page) after retries and HTTP 429/403 stop further requests to the TAIFEX host for the rest of the call — TWSE requests of the same call continue; a month that keeps answering such a page therefore holds back the months after it on every call (skip it with `opt.dayStart`).
+
+## Timing
+
+- TWSE: data of a day is requested from the next day (Taipei; `opt.timeGrace`); one request per report per trading day plus one trading calendar per month (cached once the month is over). With the default gap of 3 s per host, a year of `instStock` (about 245 trading days) takes about 13 minutes.
+- TAIFEX: one request per code per month; the current day's rows appear in the response once published (2026-12-02 at 16:28 already contained the day's regular and night sessions). A full TX history (1998-07 to 2026-12, 342 months) takes about 17 minutes, MTX (309 months) about 16 minutes, `instFutures` of one product (37 months of the window) about 2 minutes. A daily `syncData` round requests 2 months per TAIFEX code.
+- Requests to TWSE and TAIFEX are throttled separately (by host); a call mixing both still sends them one after another, report by report.
+
+Result (from `w-dwdata-source`): `{ status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable }` — `status` is `'failed'` (some unit failed), `'anomaly'` (no failure, but `shrunk`), `'saved'` (something written) or `'upToDate'`. `fd` and `haltedKeys` (hosts) are structural fields; do not print the whole object into logs.
+
+## Options
+
+Strict options (given but invalid → rejected, before any request or folder creation): `opt` itself must be a plain object; `opt.proxy` must be absent (not supported; for proxies use Node's `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`); `opt.endpoint` (`{ twse: '<http(s) URL>', taifex: '<http(s) URL>' }`; either key may be omitted), `opt.fdData` of `saveData`/`syncData` (write target), `opt.dayStart`, `opt.dayEnd`, `opt.refetchDays`, `opt.refetchRecent`, `opt.recheckMissing`.
+
+Run options (invalid → default; with `opt.debug: true` a warning goes to `opt.funLog` or `console.warn`): `timeRequestGap` (3000 ms between two requests to the same host, start to start), `retryTimes` (3), `timeRetry` (1000), `timeRetryMax` (60000), `timeRequest` (30000), `timeGrace` (86400000), `netFailTimes` (3), `userAgent` (`'Mozilla/5.0'`), `useShowLog`, `onTrace`, `timeSyncInterval` (21600000, `syncData` only). `readData`'s `opt.fdData` is a read-only source folder: invalid → default `'./data'`.
+
+Error messages follow `invalid <name>: must be <kind>` and never include the given value; array elements carry their index (`invalid symbol[1]: …`, `invalid opt.refetchDays[2]: …`). Progress logs carry only the source, report and unit key (never the data name, paths or URLs).
+
+`readData`'s `symbol`: a listed code (`'2330'`, `'2330.TW'`, `'00878'`; case-insensitive) or a non-empty array of codes (then `rows` is an object keyed by code without suffix; key order follows JavaScript property order, so integer-like codes come first in ascending order). Market-wide datasets and the TAIFEX datasets (whose code is given in `{ dataset, code }`) take `null` or `undefined`. `missingDays` lists stored days with an `'unconfirmed'` marker, and stored days on which this dataset has no rows (for TAIFEX datasets: months `'YYYY-MM'` with a marker); days never saved are not listed.
+
+## Breaking changes
+
+- 1.0.x (before the first publish): built on `w-dwdata-source`. `opt.timeInterval` is now `opt.timeRequestGap`; `opt.proxy` is rejected; the header is v2 (`fmt`, `endpoint`, `sha256`; files written by the earlier skeleton are fetched again); `shrunk` entries are `{ nOld, nNew, nLost }` (key counts); `status` may be `'anomaly'`; the result gains `stopped`, `haltedKeys` (host halts; `haltedSources` now lists source-wide halts only), `nUnchanged`, `added`, `changed` and `notInResponse`; calendar failures are recorded under the report being listed with a `calendar-` kind; the calendar cache is `FMTQIK/<YYYY>/<YYYY-MM>.json` (the response as received; caches of the earlier skeleton are not read and the month is fetched again); a stored file that cannot be read is listed as `readError` and left in place; `readData`'s message for a broken file is now `invalid data file: must be a complete file written by the save function (save again to fetch it), report[...] unit[...]`. TAIFEX datasets added (`futures`, `instFutures`, `opt.endpoint.taifex`, `aggregateFutures`); the dataset error message lists them.
+
+## Known limitations
+
+- The reports are web data endpoints without a service guarantee; the request rate limit and the response when blocked were not measured. For a first full history, save in segments with `opt.dayStart`/`opt.dayEnd` and observe.
+- Column and row sets are known only from measured days (T86: 2012-05-02, 2017-12-15, 2017-12-18, 2026-11-27; BFI82U: 2004-04-07, 2010-06-01, 2017-12-15, 2017-12-18, 2026-11-27); a day with another set fails as unknown format (listed in `failed`) instead of being guessed.
+- Changing `opt.endpoint` (e.g. to a mirror) makes every stored unit be fetched again (the header records the endpoint).
+- The cached calendar of a finished month is not revalidated unless a day of that month is given in `opt.refetchDays`.
+- Writers are serialized per report folder within one process only; run one writer per folder across processes.
+- `stop()` of `syncData` stops issuing requests before the next unit (and during retry waits); a request in flight completes. No `onTrace` event is emitted after `stop()`; calling `run()` again starts a new round and does not resume the stopped one.
+- TAIFEX: the download forms are not an official API and cannot be read by scripts; other `down_type` values, other reports (options, large traders) and `commodity_id=all` for `futures` are not supported. `instFutures` keeps only 3 years at the source: months that leave the window before they are saved cannot be fetched again (they are listed in `unavailable`), so keep a regular `syncData`; a stored month outside the window that gets corrupted cannot be fetched again either, and `readData` rejects a range covering it (delete that unit's two files or narrow the range).
+- TAIFEX: a month whose last fetch happened before its last days were published is refetched while it is the current or previous month; if no save runs during the whole following month, the month stays as last fetched (use `opt.refetchDays` with a day of that month).
+- TAIFEX: Big5 decoding uses the WHATWG `big5` decoder of Node.js (MS950 characters outside it would decode as U+FFFD; the measured columns and values are all inside it).
+
+## Testing
+
+`npm test` runs unit and api tests against local fake servers (`listen(0)`; the fake TAIFEX server answers Big5 CSV, alert pages and HTTP 520 without waiting); every non-local connection is blocked (`w-dwdata-source/test/tools/netGuard.mjs`), and time is injected with the fake clock of `w-dwdata-source/test/tools/fakeTimers.mjs`. The hooks are also checked with `w-dwdata-source`'s `checkAdapterContract`; TAIFEX parsers are checked with responses measured on 2026-12-02 (`test/fixtures/taifex-*.csv`, stored as UTF-8 and re-encoded to Big5 by `test/tools/big5.mjs`). The live check against TWSE (10 requests) and TAIFEX (10 requests) is manual and not part of `npm test`:
+
+```alias
+node test/tools/liveNetwork.mjs --out <folder> [--part twse|taifex]
+```

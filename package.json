@@ -1,0 +1,35 @@
+{
+  "name": "w-dwdata-twexch",
+  "version": "1.0.0",
+  "main": "dist/w-dwdata-twexch.umd.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "w-dwdata-source": "^1.0.1",
+    "wsemi": "^1.9.94"
+  },
+  "devDependencies": {
+    "w-package-tools": "^1.1.34"
+  },
+  "scripts": {
+    "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
+    "deploy": "gh-pages -d docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuda-lyu/w-dwdata-twexch.git"
+  },
+  "keywords": [
+    "package",
+    "tool",
+    "download",
+    "data",
+    "twse",
+    "taiwan",
+    "exchange",
+    "nodejs"
+  ],
+  "author": "yuda-lyu(semisphere)",
+  "license": "MIT"
+}
