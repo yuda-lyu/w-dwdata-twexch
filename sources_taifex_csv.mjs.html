@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>sources/taifex/csv.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTwexch">WDwdataTwexch</a></li><li><a href="global.html#adapterOf">adapterOf</a></li><li><a href="global.html#aggregateFutures">aggregateFutures</a></li><li><a href="global.html#checkSymbol">checkSymbol</a></li><li><a href="global.html#classifyBody">classifyBody</a></li><li><a href="global.html#classifyStat">classifyStat</a></li><li><a href="global.html#classifyTwseBody">classifyTwseBody</a></li><li><a href="global.html#decodeBody">decodeBody</a></li><li><a href="global.html#downloadData">downloadData</a></li><li><a href="global.html#getTradingDays">getTradingDays</a></li><li><a href="global.html#groupByReport">groupByReport</a></li><li><a href="global.html#keysOfIds">keysOfIds</a></li><li><a href="global.html#makeAdapter">makeAdapter</a></li><li><a href="global.html#makeReport">makeReport</a></li><li><a href="global.html#parseBFI82U">parseBFI82U</a></li><li><a href="global.html#parseFMTQIK">parseFMTQIK</a></li><li><a href="global.html#parseFutures">parseFutures</a></li><li><a href="global.html#parseInstitutional">parseInstitutional</a></li><li><a href="global.html#parseMI_MARGN">parseMI_MARGN</a></li><li><a href="global.html#parseResponse">parseResponse</a></li><li><a href="global.html#parseT86">parseT86</a></li><li><a href="global.html#parseTarget">parseTarget</a></li><li><a href="global.html#parseTargets">parseTargets</a></li><li><a href="global.html#readData">readData</a></li><li><a href="global.html#readSave">readSave</a></li><li><a href="global.html#readTable">readTable</a></li><li><a href="global.html#saveData">saveData</a></li><li><a href="global.html#saveWithSettings">saveWithSettings</a></li><li><a href="global.html#syncData">syncData</a></li><li><a href="global.html#toNum">toNum</a></li><li><a href="global.html#urlOf">urlOf</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">sources/taifex/csv.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>//csv, 期交所回應之判讀(內部使用; 移入自Gitea #269之原型src/csvTable.mjs並收嚴): 成功之回應為Big5(MS950)之CSV附件(CRLF、逗號分隔、不加引號), 錯誤與無資料為UTF-8之提示頁(HTML內含alert("訊息")), 兩者皆為HTTP 200(2026-12-02實測; 期貨行情641個月檔共184,430列與三大法人之回應皆無引號與內含逗號之欄)
+
+
+//decoder, big5解碼器(首次使用時建立; 執行環境之Node須含完整ICU, 官方發行版皆有)
+let decoder = null
+
+//big5, Big5之本體轉為字串
+let big5 = (buf) => {
+    if (decoder === null) {
+        try {
+            decoder = new TextDecoder('big5')
+        }
+        catch (err) {
+            throw new Error('unsupported runtime: TextDecoder for big5 is required (Node.js with full ICU)')
+        }
+    }
+    return decoder.decode(buf)
+}
+
+
+//readAlert, 提示頁之訊息: 本體(UTF-8)含alert("訊息")者回傳訊息, 否則null
+let readAlert = (buf) => {
+    let m = /alert\(\s*"([^"]*)"\s*\)/.exec(buf.toString('utf8'))
+    return m ? m[1] : null
+}
+
+
+/**
+ * 讀取一份CSV回應為表(內部使用)：表頭須恰為names(依序；來源之中文欄名)；資料列之欄數須恰為表頭之欄數(trailing為true者另多一個空欄：期貨行情之資料列尾端多一個逗號)；空行略過。
+ *
+ * @function readTable
+ * @param {Buffer} buf - 回應本體(Big5)
+ * @param {Array} names - 表頭之欄名
+ * @param {Boolean} trailing - 資料列是否尾端多一個空欄
+ * @returns {Object} 回傳 { ok, why, rows }：why為'notCsv'(空本體或首欄不是names[0]，如提示頁)、'unknownField'(表頭不是已知之完整欄組)、'truncated'(某列之欄數少於應有，如本體未收完)、'rowShape'(某列之欄數多於應有或尾端之欄非空)；rows為各資料列之欄陣列(未去空白)
+ */
+let readTable = (buf, names, trailing) => {
+    if (buf.length === 0) {
+        return { ok: false, why: 'notCsv', rows: null }
+    }
+    let lines = big5(buf).split(/\r?\n/)
+    let head = lines[0].split(',').map((s) => s.trim())
+    if (head[0] !== names[0]) {
+        return { ok: false, why: 'notCsv', rows: null }
+    }
+    if (head.length !== names.length || names.some((n, i) => head[i] !== n)) {
+        return { ok: false, why: 'unknownField', rows: null }
+    }
+    let n = names.length + (trailing ? 1 : 0)
+    let rows = []
+    for (let l of lines.slice(1)) {
+        if (l === '') {
+            continue
+        }
+        let c = l.split(',')
+        if (c.length &lt; n) {
+            return { ok: false, why: 'truncated', rows: null }
+        }
+        if (c.length > n || (trailing &amp;&amp; c[n - 1] !== '')) {
+            return { ok: false, why: 'rowShape', rows: null }
+        }
+        rows.push(c)
+    }
+    return { ok: true, why: '', rows }
+}
+
+
+//BAD, 欄值不合格(與null區分)
+let BAD = Symbol('bad')
+
+//reNum, 十進位數字(不收指數、千分位、正號); reInt, 整數
+let reNum = /^-?\d+(\.\d+)?$/
+let reInt = /^-?\d+$/
+let rePct = /^-?\d+(\.\d+)?%$/
+
+//safeNum, 數字字串轉數值: 超出安全整數之範圍者不合格(失真)
+let safeNum = (s) => {
+    let v = Number(s)
+    return Number.isFinite(v) &amp;&amp; Math.abs(v) &lt;= Number.MAX_SAFE_INTEGER ? v : BAD
+}
+
+//numOrNull, 數字或'-'(無資料)或空字串: 回傳數值、null或BAD
+let numOrNull = (v) => {
+    let s = v.trim()
+    if (s === '-' || s === '') {
+        return null
+    }
+    return reNum.test(s) ? safeNum(s) : BAD
+}
+
+//intOrNull, 整數或'-'或空字串
+let intOrNull = (v) => {
+    let s = v.trim()
+    if (s === '-' || s === '') {
+        return null
+    }
+    return reInt.test(s) ? safeNum(s) : BAD
+}
+
+//intOnly, 整數(不收'-'與空)
+let intOnly = (v) => {
+    let s = v.trim()
+    return reInt.test(s) ? safeNum(s) : BAD
+}
+
+//pctOrNull, 百分比'0.97%'(回傳0.97)或'-'
+let pctOrNull = (v) => {
+    let s = v.trim()
+    if (s === '-' || s === '') {
+        return null
+    }
+    return rePct.test(s) ? safeNum(s.slice(0, -1)) : BAD
+}
+
+//dayOfSlash, 'YYYY/MM/DD'轉為'YYYY-MM-DD'(須為存在之日期), 否則null
+let dayOfSlash = (v) => {
+    let s = v.trim()
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(s)) {
+        return null
+    }
+    let d = s.replace(/\//g, '-')
+    let t = new Date(`${d}T00:00:00Z`)
+    return Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== d ? null : d
+}
+
+//toSlash, 'YYYY-MM-DD'轉為來源之'YYYY/MM/DD'
+let toSlash = (d) => d.replace(/-/g, '/')
+
+
+/**
+ * 列之身分鍵(內部使用)：同一身分者依出現之次序於第2次起加'#k'(來源確有身分相同而內容不同之列，如MTX 2013-12-25之價差兩列；依鍵提交須不重複之鍵)。
+ *
+ * @function keysOfIds
+ * @param {Array} ids - 各列之身分字串(依來源之次序)
+ * @returns {Array} 回傳不重複之鍵
+ */
+let keysOfIds = (ids) => {
+    let seen = new Map()
+    return ids.map((id) => {
+        let k = (seen.get(id) || 0) + 1
+        seen.set(id, k)
+        return k === 1 ? id : `${id}#${k}`
+    })
+}
+
+
+export { big5, readAlert, readTable, BAD, numOrNull, intOrNull, intOnly, pctOrNull, dayOfSlash, toSlash, keysOfIds }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 02:13:15 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

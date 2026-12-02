@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>sources/twse/calendar.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTwexch">WDwdataTwexch</a></li><li><a href="global.html#adapterOf">adapterOf</a></li><li><a href="global.html#aggregateFutures">aggregateFutures</a></li><li><a href="global.html#checkSymbol">checkSymbol</a></li><li><a href="global.html#classifyBody">classifyBody</a></li><li><a href="global.html#classifyStat">classifyStat</a></li><li><a href="global.html#classifyTwseBody">classifyTwseBody</a></li><li><a href="global.html#decodeBody">decodeBody</a></li><li><a href="global.html#downloadData">downloadData</a></li><li><a href="global.html#getTradingDays">getTradingDays</a></li><li><a href="global.html#groupByReport">groupByReport</a></li><li><a href="global.html#keysOfIds">keysOfIds</a></li><li><a href="global.html#makeAdapter">makeAdapter</a></li><li><a href="global.html#makeReport">makeReport</a></li><li><a href="global.html#parseBFI82U">parseBFI82U</a></li><li><a href="global.html#parseFMTQIK">parseFMTQIK</a></li><li><a href="global.html#parseFutures">parseFutures</a></li><li><a href="global.html#parseInstitutional">parseInstitutional</a></li><li><a href="global.html#parseMI_MARGN">parseMI_MARGN</a></li><li><a href="global.html#parseResponse">parseResponse</a></li><li><a href="global.html#parseT86">parseT86</a></li><li><a href="global.html#parseTarget">parseTarget</a></li><li><a href="global.html#parseTargets">parseTargets</a></li><li><a href="global.html#readData">readData</a></li><li><a href="global.html#readSave">readSave</a></li><li><a href="global.html#readTable">readTable</a></li><li><a href="global.html#saveData">saveData</a></li><li><a href="global.html#saveWithSettings">saveWithSettings</a></li><li><a href="global.html#syncData">syncData</a></li><li><a href="global.html#toNum">toNum</a></li><li><a href="global.html#urlOf">urlOf</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">sources/twse/calendar.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import fs from 'fs'
+import path from 'path'
+import fsWriteBufferAtomic from 'wsemi/src/fsWriteBufferAtomic.mjs'
+import { showCode } from 'w-dwdata-source/src/WDwdataSource.mjs'
+import { monthsOf, lastDayOf } from '../../days.mjs'
+import { decodeBody, parseResponse, classifyTwseBody, urlOf } from './reports.mjs'
+
+
+//calendar, 證交所之交易日曆(每月市場成交資訊FMTQIK; 來源自理之輔助資料, w-dwdata-source之rulebook_users〈日報型〉): 已過完之月之回應原樣快取於&lt;來源資料夾>/FMTQIK/&lt;YYYY>/&lt;YYYY-MM>.json(原子寫入; 讀取時重驗stat、date與各日, 不合即重取), 未過完之月一律請求; 月份之輔助(monthsOf、lastDayOf)在src/days.mjs(各來源共用), 此處轉出
+
+
+//fileOf, 某月之快取檔(env.fdSource為null時不快取)
+let fileOf = (fdSource, ym) => {
+    return fdSource === null ? null : path.join(fdSource, 'FMTQIK', ym.slice(0, 4), `${ym}.json`)
+}
+
+
+//daysOfBody, 驗並解析交易日曆之本體(stat為OK、date為該月首日、各日合格且有交易日), 不合回傳null
+let daysOfBody = (body, ym) => {
+    let data = decodeBody(body)
+    if (data === null || data.stat !== 'OK') {
+        return null
+    }
+    let p = parseResponse('FMTQIK', data, ym)
+    return p.ok &amp;&amp; p.days.length > 0 ? p.days : null
+}
+
+
+/**
+ * 取得某月之交易日(內部使用；供鉤子listUnits)：env.fdSource給定、整月已過(月末早於台北之今日；今日為月末者不算)且其月份不在env.forceDays者先讀快取，合格即用；否則經env.fetch(底層之節制、重試與停抓)請求FMTQIK。
+ * 請求成功：整月已過且有交易日者原樣寫入快取(寫檔失敗只印出報表、月份與錯誤碼，不影響本次)。來源回無資料：整月已過者為失敗(不當作該月無交易日)，當月者為無交易日([])。整月已過而回0個交易日亦為失敗。失敗之kind冠'calendar-'(如'calendar-noData'、'calendar-httpError')，以與日報之失敗區分。
+ *
+ * @async
+ * @function getTradingDays
+ * @param {Object} env - 底層之環境(fetch、today、fdSource、endpoint、forceDays)
+ * @param {String} ym - 月份'YYYY-MM'
+ * @returns {Promise} resolve回傳 { ok: true, days } 或 { ok: false, failed: { unit, kind, httpStatus, attempts } }
+ */
+let getTradingDays = async (env, ym) => {
+    let done = lastDayOf(ym) &lt; env.today
+    let fp = fileOf(env.fdSource, ym)
+    let force = env.forceDays.some((d) => d.startsWith(ym))
+    if (done &amp;&amp; fp !== null &amp;&amp; !force) {
+        let buf = null
+        try {
+            buf = await fs.promises.readFile(fp)
+        }
+        catch (err) {
+            buf = null
+        }
+        let days = buf === null ? null : daysOfBody(buf, ym)
+        if (days !== null) {
+            return { ok: true, days }
+        }
+    }
+    let r = await env.fetch({ method: 'GET', url: urlOf(env.endpoint, 'FMTQIK', `${ym.replace('-', '')}01`) }, (body) => classifyTwseBody('FMTQIK', body, ym))
+    let failed = (kind) => ({ ok: false, failed: { unit: ym, kind: `calendar-${kind}`, httpStatus: r.httpStatus, attempts: r.attempts } })
+    if (r.kind === 'ok') {
+        let days = r.result.days
+        if (days.length === 0) {
+            return done ? failed('noTradingDay') : { ok: true, days }
+        }
+        if (done &amp;&amp; fp !== null) {
+            let w = fsWriteBufferAtomic(fp, r.body)
+            if (w.error) {
+                console.log(`can not save twse report[FMTQIK] unit[${ym}]`, `code[${showCode(w.error &amp;&amp; w.error.code)}]`)
+            }
+        }
+        return { ok: true, days }
+    }
+    if (r.kind === 'empty') {
+        if (done || r.result.empty !== 'noData') {
+            return failed(r.result.empty) //'noData'(整月已過而回無資料; 不當作無交易日)、'before'、'after'
+        }
+        return { ok: true, days: [] }
+    }
+    return failed(r.kind)
+}
+
+
+export { monthsOf, lastDayOf, getTradingDays }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 02:13:15 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
