@@ -129,7 +129,7 @@ let taifex = async () => {
     let bars = ok1 ? wd.aggregateFutures(r1) : []
     check('L1-aggregate', bars.length === days.length && bars.every((b) => b.volume > 0 && b.openInterest > 0 && b.open > 0), `bars[${bars.length}] first[${JSON.stringify(bars[0])}]`)
 
-    //L2 saveData TX自上月起(2個請求: 上月與當月皆為開放中): 原樣保存(Big5)、readData之上月與downloadData逐列相同
+    //L2 saveData TX自上月起(2個請求): 原樣保存(Big5)、readData之上月與downloadData逐列相同
     let s2 = await wd.saveData('liveF', TX, opt({ dayStart: pmStart }))
     check('L2-status', s2.failed.length === 0 && s2.nSaved >= 1, JSON.stringify({ status: s2.status, nSaved: s2.nSaved, nPending: s2.nPending, failed: s2.failed }))
     let fp = path.join(fdOut, 'liveF', 'taifex', 'futures', 'TX', pm.slice(0, 4), `${pm}`)
@@ -139,9 +139,10 @@ let taifex = async () => {
     let rd = await wd.readData('liveF', TX, null, { fdData: fdOut, dayStart: pmStart, dayEnd: pmEnd })
     check('L2-roundtrip', JSON.stringify(rd.rows) === JSON.stringify(r1) && rd.missingDays.length === 0, `rows[${rd.rows.length}]`)
 
-    //L3 再存一次(2個請求): 開放中之月重取, 上月內容不變(不寫)、無縮減
+    //L3 再存一次(1個請求): 上月於結束後取得故略過, 只重取當月(開放中), 無縮減
+    let n3 = times.taifex.length
     let s3 = await wd.saveData('liveF', TX, opt({ dayStart: pmStart }))
-    check('L3-again', s3.failed.length === 0 && s3.shrunk.length === 0 && s3.nUnchanged >= 1, JSON.stringify({ status: s3.status, nUnchanged: s3.nUnchanged, nSaved: s3.nSaved }))
+    check('L3-again', s3.failed.length === 0 && s3.shrunk.length === 0 && s3.nSkipped === 1 && times.taifex.length - n3 === 1, JSON.stringify({ requests: times.taifex.length - n3, status: s3.status, nSkipped: s3.nSkipped, nUnchanged: s3.nUnchanged, nSaved: s3.nSaved }))
 
     //L4 MTX之首月(1個請求): 自首日2001-04-09起, 首列為該日
     let r4 = await wd.downloadData({ dataset: 'futures', code: 'MTX' }, '2001-03-01', '2001-04-30', opt())

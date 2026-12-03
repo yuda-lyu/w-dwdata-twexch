@@ -1,8 +1,8 @@
-import http from 'http'
+import { createFakeServer } from 'w-dwdata-source/test/tools/fakeServer.mjs'
 import { STAT_NODATA, t86Body, bfiBody, margnBody, fmtqikBody } from './fixtureTwse.mjs'
 
 
-//fakeTwse, 本機假證交所(埠由作業系統配發; listen(0)): 依網址之報表與日期回應合成之報表; cal為交易日曆 { 'YYYY-MM': [交易日] }; override(report, key)可改寫某單位之回應({ status, headers, body }; body為字串時原樣送出; { destroy: true }為中斷連線; hold為Promise時扣住回應至其resolve); reqs記各請求之網址路徑, sent記各請求所送之本體(位元組)
+//fakeTwse, 本機假證交所(伺服端為w-dwdata-source之createFakeServer; 埠由作業系統配發): 依網址之報表與日期回應合成之報表; cal為交易日曆 { 'YYYY-MM': [交易日] }; override(report, key)可改寫某單位之回應({ status, headers, body }; body為字串時原樣送出; { destroy: true }為中斷連線; hold為Promise時扣住回應至其resolve); reqs記各請求之網址路徑, sent記各請求所送之本體(位元組)
 
 
 let REPORT_OF_PATH = { 'fund/T86': 'T86', 'fund/BFI82U': 'BFI82U', 'marginTrading/MI_MARGN': 'MI_MARGN', 'afterTrading/FMTQIK': 'FMTQIK' }
@@ -45,26 +45,23 @@ let createTwseServer = async (cal) => {
         }
         return { body: report === 'T86' ? t86Body(key) : report === 'BFI82U' ? bfiBody(key) : margnBody(key) }
     }
-    let server = http.createServer(async (rq, res) => {
-        st.reqs.push(rq.url)
-        let r = route(rq.url)
-        if (r.hold) {
-            await r.hold //扣住回應至放行(測試須於finally放行)
-        }
+    let respond = (url, r) => {
         if (r.destroy) {
-            rq.socket.destroy() //模擬連線中斷(用戶端為network)
-            return
+            return 'destroy' //模擬連線中斷(用戶端為network)
         }
         let buf = Buffer.from(typeof r.body === 'string' ? r.body : JSON.stringify(r.body), 'utf8')
-        st.sent.set(reqKey(rq.url), buf)
-        res.writeHead(r.status || 200, { 'Content-Type': 'application/json;charset=UTF-8', ...(r.headers || {}) })
-        res.end(buf)
+        st.sent.set(reqKey(url), buf)
+        return { status: r.status || 200, headers: { 'Content-Type': 'application/json;charset=UTF-8', ...(r.headers || {}) }, body: buf }
+    }
+    let server = await createFakeServer((rq) => {
+        let url = `${rq.path}?${rq.query}`
+        st.reqs.push(url)
+        let r = route(url)
+        return r.hold ? r.hold.then(() => respond(url, r)) : respond(url, r) //扣住回應至放行(測試須於finally放行)
     })
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    let port = server.address().port
     return {
-        port,
-        base: `http://127.0.0.1:${port}/rwd/zh/`,
+        port: Number(new URL(server.base).port),
+        base: `${server.base}rwd/zh/`,
         reqs: () => st.reqs.map(reqKey),
         sent: (k) => st.sent.get(k),
         override: (f) => {
@@ -75,10 +72,7 @@ let createTwseServer = async (cal) => {
             st.reqs = []
             st.sent = new Map()
         },
-        close: async () => {
-            server.closeAllConnections()
-            await new Promise((resolve) => server.close(resolve))
-        },
+        close: server.close,
     }
 }
 

@@ -46,12 +46,16 @@ describe('unit-taifexAdapters', function() {
         assert.notStrictEqual(makeAdapter('futures', 'TX'), a)
     })
 
-    it('K3 開放中之單位(isOpen): 當月與前一月每輪重取(月底之資料可能於次月才取得), 更早之月不重取; 依台北之今日', function() {
+    it('K3 開放中之單位(isOpen(unit, env, stored)): 已存本體取得於該月結束(台北)之前者開放(月中取得之月於月後重取), 月後取得者完成; 與今日無關; 取得時刻不明(未存、壞檔)者開放', function() {
         //TX-SRC-TAIFEX-4
         for (let a of [adapterOf('futures', 'TX'), adapterOf('instFutures', 'TXF')]) {
-            let env = { today: '2026-12-01' }
-            assert.deepStrictEqual(['2026-12', '2026-11', '2026-10', '2025-12'].map((key) => a.isOpen({ key }, env)), [true, true, false, false])
-            assert.deepStrictEqual(['2026-01', '2025-12', '2025-11'].map((key) => a.isOpen({ key }, { today: '2026-01-31' })), [true, true, false])
+            let open = (key, fetchedAt) => a.isOpen({ key }, { today: '2030-01-01' }, { state: 'data', fetchedAt })
+            //月末台北23:59:59.999(UTC 15:59:59.999)取得仍開放, 次月首日00:00(UTC 16:00)取得即完成
+            assert.deepStrictEqual([open('2026-11', '2026-11-30T15:59:59.999Z'), open('2026-11', '2026-11-30T16:00:00.000Z')], [true, false])
+            assert.deepStrictEqual([open('2025-12', '2025-12-31T15:59:59.999Z'), open('2025-12', '2025-12-31T16:00:00.000Z')], [true, false], '跨年之月末')
+            assert.deepStrictEqual([open('2024-02', '2024-02-29T15:59:59.999Z'), open('2024-02', '2024-02-29T16:00:00.000Z')], [true, false], '閏年之月末')
+            assert.deepStrictEqual([open('2025-03', '2025-03-15T02:00:00.000Z'), open('2025-03', '2025-04-01T02:00:00.000Z')], [true, false], '月中取得開放、月後取得完成(不論今日離該月多遠)')
+            assert.deepStrictEqual([open('2026-07', null), open('2026-07', 'x'), a.isOpen({ key: '2026-07' }, {}, { state: 'absent', fetchedAt: null }), a.isOpen({ key: '2026-07' }, {})], [true, true, true, true], '取得時刻不明者開放')
         }
         assert.strictEqual(CLOCK.dayOf(Date.parse('2026-11-30T16:00:00Z')), '2026-12-01', '台北之日界')
     })

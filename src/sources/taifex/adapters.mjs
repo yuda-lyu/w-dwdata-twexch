@@ -1,5 +1,5 @@
 import { defineAdapter, fixedOffsetClock } from 'w-dwdata-source/src/WDwdataSource.mjs'
-import { monthsOf, lastDayOf, monthOf, addMonths, addYears, maxDay, minDay } from '../../days.mjs'
+import { monthsOf, lastDayOf, monthOf, addYears, maxDay, minDay } from '../../days.mjs'
 import { readAlert, toSlash } from './csv.mjs'
 import { parseFutures } from './futures.mjs'
 import { parseInstitutional } from './institutional.mjs'
@@ -7,7 +7,7 @@ import { parseInstitutional } from './institutional.mjs'
 
 //adapters, 期交所之鉤子(w-dwdata-source之defineAdapter; 契約見該套件sgud/rule/rulebook_contract.md): 單位為「資料集 × 代號 × 月」(每月一檔, 依年分桶), 本體為回應之原樣(Big5之CSV或提示頁; fmt為'raw'), 依鍵提交為'replace'(鍵為各列之身分; 新鍵集須涵蓋舊鍵集才寫, 來源回較少之列時不覆蓋, G13)
 //請求: POST表單, 每單位一請求, 範圍為該月(夾在最早日或可查窗之起日與台北之今日之間); 起日晚於迄日或起日在未來時來源約40秒後回HTTP 520, 故送出前即驗範圍(不合者不送出, 記為invalid), 520亦歸不重試之badRequest
-//開放中之單位: 當月與前一月(isOpen; 每輪重取, 涵蓋月底之資料於次月才取得之情形); 空回應: 當月為transient(不寫), 已過之月為unconfirmed(記號, 記入missing, recheckMissing重驗; G2), 三大法人超出可查窗為outOfWindow(不送出, 記入unavailable)
+//開放中之單位: 已存之本體取得於該月結束之前者(isOpen依已存狀態之取得時刻; 月中取得之月於月後重取並依鍵提交; 該月結束後取得者即完成); 空回應: 當月為transient(不寫), 已過之月為unconfirmed(記號, 記入missing, recheckMissing重驗; G2), 三大法人超出可查窗為outOfWindow(不送出, 記入unavailable)
 
 
 let SOURCE = 'taifex'
@@ -93,10 +93,17 @@ let isMarkerBody = (body, parse) => {
 }
 
 
-//fetchedDayOf, 表頭之取得時刻之台北日期(無效者null)
+//fetchedDayOf, 表頭或已存狀態之取得時刻之台北日期(無效者null)
 let fetchedDayOf = (head) => {
     let t = head && typeof head.fetchedAt === 'string' ? Date.parse(head.fetchedAt) : NaN
     return Number.isFinite(t) ? CLOCK.dayOf(t) : null
+}
+
+
+//isOpenUnit, 開放中之月(底層之isOpen): 已存之本體之取得日(台北)不晚於該月末日者, 該月其後之列可能未含, 故重取; 取得時刻不明者(未存、壞檔)亦開放
+let isOpenUnit = (unit, env, stored) => {
+    let day = fetchedDayOf(stored)
+    return day === null || day <= lastDayOf(unit.key)
 }
 
 
@@ -195,7 +202,7 @@ let makeAdapter = (dataset, code) => {
         listUnits,
         unitKeyOfDay: (day) => monthOf(day),
         isUnitKey: (key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key),
-        isOpen: (unit, env) => unit.key >= addMonths(monthOf(env.today), -1), //當月與前一月(月底之資料可能於次月才取得)
+        isOpen: isOpenUnit,
         obtain,
         classifyEmpty: (unit, er) => {
             if (er.empty === 'transient') {

@@ -1,8 +1,8 @@
-import http from 'http'
+import { createFakeServer } from 'w-dwdata-source/test/tools/fakeServer.mjs'
 import toBig5 from './big5.mjs'
 
 
-//fakeTaifex, 本機之假期交所(埠由作業系統配發; 只供本測試程序自連): 依POST之表單合成期貨行情與三大法人之回應(Big5之CSV、CRLF; 無資料與錯誤為UTF-8之提示頁), 行為依實測(2026-12-02):
+//fakeTaifex, 本機之假期交所(伺服端為w-dwdata-source之createFakeServer; 埠由作業系統配發; 只供本測試程序自連): 依POST之表單合成期貨行情與三大法人之回應(Big5之CSV、CRLF; 無資料與錯誤為UTF-8之提示頁), 行為依實測(2026-12-02):
 //- 期貨行情(futDataDown): 區間超過1個月 → 提示頁'日期時間錯誤'; 無交易日 → 僅表頭之CSV
 //- 三大法人(futContractsDateDown): 起日早於可查窗(今日前推3年) → 提示頁'日期時間錯誤 DateTime error'; 無資料 → 提示頁'查無資料'; commodityId空字串為全部商品
 //- 起日晚於迄日或迄日晚於今日 → HTTP 520(實際來源約40秒後才回; 此處立即回, 並記入violations, 測試斷言其為空)
@@ -205,37 +205,27 @@ let createTaifexServer = async (o) => {
         }
         return { status: 404, body: '' }
     }
-    let server = http.createServer((rq, res) => {
-        let chunks = []
-        rq.on('data', (c) => chunks.push(c))
-        rq.on('end', async () => {
-            let text = Buffer.concat(chunks).toString('utf8')
-            let form = Object.fromEntries(new URLSearchParams(text))
-            let path = rq.url.split('?')[0]
-            let rec = { method: rq.method, path: path.replace(/^.*\//, ''), form, ua: rq.headers['user-agent'] || null, contentType: rq.headers['content-type'] || null }
-            st.reqs.push(rec)
-            let vio = isViolation(path, form)
-            let r = st.override ? st.override(rec) : undefined
-            if (r === undefined) {
-                r = route(path, form, vio)
-            }
-            if (r.hold) {
-                await r.hold
-            }
-            if (r.destroy) {
-                rq.socket.destroy()
-                return
-            }
-            let buf = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body || '', 'utf8')
-            res.writeHead(r.status || 200, { 'Content-Type': 'text/html;charset=MS950', ...(r.headers || {}) })
-            res.end(buf)
-        })
+    let respond = (r) => {
+        if (r.destroy) {
+            return 'destroy'
+        }
+        let buf = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body || '', 'utf8')
+        return { status: r.status || 200, headers: { 'Content-Type': 'text/html;charset=MS950', ...(r.headers || {}) }, body: buf }
+    }
+    let server = await createFakeServer((rq) => {
+        let form = Object.fromEntries(new URLSearchParams(rq.body))
+        let rec = { method: rq.method, path: rq.path.replace(/^.*\//, ''), form, ua: rq.headers['user-agent'] || null, contentType: rq.headers['content-type'] || null }
+        st.reqs.push(rec)
+        let vio = isViolation(rq.path, form)
+        let r = st.override ? st.override(rec) : undefined
+        if (r === undefined) {
+            r = route(rq.path, form, vio)
+        }
+        return r.hold ? r.hold.then(() => respond(r)) : respond(r)
     })
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    let port = server.address().port
     return {
-        port,
-        base: `http://127.0.0.1:${port}/cht/3/`,
+        port: Number(new URL(server.base).port),
+        base: `${server.base}cht/3/`,
         reqs: () => st.reqs,
         violations: () => st.violations,
         override: (f) => {
@@ -245,10 +235,7 @@ let createTaifexServer = async (o) => {
             st.reqs = []
             st.override = null
         },
-        close: async () => {
-            server.closeAllConnections()
-            await new Promise((resolve) => server.close(resolve))
-        },
+        close: server.close,
     }
 }
 

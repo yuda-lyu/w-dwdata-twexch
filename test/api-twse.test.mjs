@@ -138,6 +138,7 @@ describe('api-twse', function() {
         assert.strictEqual(await wd.downloadData('instStock', '2026-11-02', '2026-11-02', mk({ retryTimes: 2 })), undefined)
         assert.strictEqual(server.reqs().filter((v) => v === 'T86 2026-11-02').length, 3, '非JSON者重試(1+2次)')
         server.reset()
+        resetGates() //前段之invalidResponse用盡即停抓同主機, 同一注入時鐘之冷卻跨呼叫保留(A6)
         assert.strictEqual(await wd.downloadData('instStock', '2026-09-01', '2026-09-30', mk()), undefined, '已過完之月之交易日曆回無資料即失敗(F13)')
         assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-09'])
     })
@@ -194,7 +195,7 @@ describe('api-twse', function() {
         //TX-API-2(w-dwdata-source之失敗政策, 家族慣例; 草案為遇第一個失敗即停)
         server.override((report, key) => (report === 'T86' && key === '2026-11-21' ? { status: 500, body: 'x' } : undefined))
         let res = await wd.saveData('a6', 'instStock', mk({ dayStart: '2026-11-01' }))
-        assert.deepStrictEqual(res.failed, [{ source: 'twse', report: 'T86', unit: '2026-11-21', kind: 'httpError', httpStatus: 500, attempts: 1 }])
+        assert.deepStrictEqual(res.failed, [{ source: 'twse', report: 'T86', unit: '2026-11-21', kind: 'httpError', httpStatus: 500, attempts: 1, request: 3 }], 'request為本次呼叫內之請求序號(交易日曆為1)')
         assert.deepStrictEqual([res.status, res.kind, res.nSaved, res.halted], ['failed', 'httpError', 3, false])
         assert.ok(server.reqs().includes('T86 2026-11-27'), '失敗之日以後之日照常請求')
         assert.ok(logs.some((s) => s.includes('can not get twse report[T86] unit[2026-11-21]') && s.includes('kind[httpError] status[500]')))
@@ -209,8 +210,15 @@ describe('api-twse', function() {
         assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-11', 'T86 2026-11-02', 'T86 2026-11-02'])
         assert.deepStrictEqual([res3.halted, res3.haltedKeys, res3.haltedSources, res3.status], [true, [`127.0.0.1:${server.port}`], [], 'failed'], '停抓限於同一主機(節制鍵)')
         assert.deepStrictEqual(res3.failed.map((f) => [f.unit, f.kind, f.attempts]), [['2026-11-02', 'rateLimited', 2], ['2026-11-21', 'notRequested', 0], ['2026-11-26', 'notRequested', 0], ['2026-11-27', 'notRequested', 0]])
+        //同一注入時鐘之停抓冷卻(429無Retry-After者10分鐘)跨呼叫保留(runtime之時鐘原樣交底層): 下一次呼叫不送出, 交易日曆即notRequested; 冷卻期滿後照常
+        server.reset()
+        let res3b = await wd.saveData('a6b2', 'instStock', mk({ dayStart: '2026-11-01' }))
+        assert.deepStrictEqual([server.reqs(), res3b.failed.map((f) => [f.unit, f.kind, f.attempts])], [[], [['2026-11', 'calendar-notRequested', 0]]])
+        clock.advance(10 * 60 * 1000)
+        let res3c = await wd.saveData('a6b2', 'instStock', mk({ dayStart: '2026-11-01' }))
+        assert.deepStrictEqual([server.reqs()[0], res3c.nSaved], ['FMTQIK 2026-11', 4])
 
-        resetGates() //以下各段明示換新時鐘與節制狀態(真時鐘之停抓冷卻跨呼叫保留; 注入之時鐘於w-dwdata-source 1.0.1每次呼叫各自一份, 見sgud/feedback, 本檔不依賴之)
+        resetGates() //以下各段明示換新時鐘與節制狀態
         setNow(NOW)
         server.reset()
         server.override((report, key) => (report === 'T86' && (key === '2026-11-02' || key === '2026-11-21') ? { destroy: true } : undefined))
@@ -265,6 +273,10 @@ describe('api-twse', function() {
         assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-11', 'T86 2026-11-02', 'T86 2026-11-21', 'T86 2026-11-26'], '2026-11-27未過48小時之寬限')
         assert.deepStrictEqual([res4.nPending, res4.nSaved], [1, 3])
 
+        server.reset()
+        let res4b = await wd.saveData('a7d', 'instStock', mk({ dayStart: '2026-11-01', timeGrace: 30 * 86400000 })) //超過2147483647毫秒(w-dwdata-source 1.0.1之舊上限, 超過即改用預設)
+        assert.deepStrictEqual([server.reqs(), res4b.nPending, res4b.nSaved], [['FMTQIK 2026-11'], 4, 0], 'opt.timeGrace為非負安全整數即採用')
+
         setNow(Date.parse('2026-11-27T10:00:00Z')) //台北2026-11-27 18:00(交易日之當日)
         server.reset()
         let res5 = await wd.saveData('a7c', 'instStock', mk({ dayStart: '2026-11-26' }))
@@ -303,6 +315,8 @@ describe('api-twse', function() {
         fs.mkdirSync(path.join(fdRoot, 'a9', 'twse', 'T86', '2026', 'sub'))
         let err = await rejected(wd.readData('a9', 'instStock', '2330', { fdData: fdRoot }))
         assert.strictEqual(err.message, 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[T86] unit[2026-11-02]', 'w-dwdata-source之runRead之固定訊息')
+        let lone = await rejected(wd.readData('a9', 'instStock', '2330', { fdData: fdRoot, dayStart: '2026-11-21', dayEnd: '2026-11-21' }))
+        assert.strictEqual(lone.message, 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[T86] unit[2026-11-21]', '只有本體(表頭遺失)者不靜默略過')
         server.reset()
         let res = await wd.saveData('a9', 'instStock', mk({ dayStart: '2026-11-01' }))
         assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-11', 'T86 2026-11-02', 'T86 2026-11-21', 'T86 2026-11-26'], '壞檔、只有本體、正文日期不符者重抓')
@@ -352,7 +366,7 @@ describe('api-twse', function() {
         assert.deepStrictEqual(fs.readFileSync(calOf('a11', '2026-11')), server.sent('FMTQIK 2026-11'), '重取後改寫快取')
         server.reset()
         let res = await wd.saveData('a11b', 'instStock', mk({ dayStart: '2026-09-01' }))
-        assert.deepStrictEqual(res.failed, [{ source: 'twse', report: 'T86', unit: '2026-09', kind: 'calendar-noData', httpStatus: 200, attempts: 1 }])
+        assert.deepStrictEqual(res.failed, [{ source: 'twse', report: 'T86', unit: '2026-09', kind: 'calendar-noData', httpStatus: 200, attempts: 1, request: 1 }])
         assert.strictEqual(res.nSaved, 6, '他月之交易日照常存檔')
     })
 
@@ -573,15 +587,15 @@ describe('api-twse', function() {
         //TX-SRC-TWSE-4
         server.override((report, key) => (report === 'FMTQIK' && key === '2026-10' ? { body: fmtqikBody('2026-10', []) } : undefined))
         let r1 = await wd.saveData('a19', 'instStock', mk({ dayStart: '2026-10-01' }))
-        assert.deepStrictEqual(r1.failed, [{ source: 'twse', report: 'T86', unit: '2026-10', kind: 'calendar-noTradingDay', httpStatus: 200, attempts: 1 }])
+        assert.deepStrictEqual(r1.failed, [{ source: 'twse', report: 'T86', unit: '2026-10', kind: 'calendar-noTradingDay', httpStatus: 200, attempts: 1, request: 1 }])
         assert.strictEqual(r1.nSaved, 4, '他月照常')
         assert.ok(!fs.existsSync(calOf('a19', '2026-10')), '0個交易日之月不快取')
 
         server.reset()
         server.override((report, key) => (report === 'FMTQIK' && key === '2026-10' ? { status: 500, body: 'x' } : undefined))
         let r2 = await wd.saveData('a19b', 'instStock', mk({ dayStart: '2026-10-01' }))
-        assert.deepStrictEqual(r2.failed, [{ source: 'twse', report: 'T86', unit: '2026-10', kind: 'calendar-httpError', httpStatus: 500, attempts: 1 }])
-        assert.ok(logs.some((s) => s.includes('can not get twse report[T86] unit[list]') && s.includes('kind[httpError] status[500]')))
+        assert.deepStrictEqual(r2.failed, [{ source: 'twse', report: 'T86', unit: '2026-10', kind: 'calendar-httpError', httpStatus: 500, attempts: 1, request: 1 }])
+        assert.ok(logs.some((s) => s.includes('can not get twse report[T86] unit[list] req[2026-10]') && s.includes('kind[httpError] status[500]')), '交易日曆之請求以月份標示')
 
         server.reset()
         logs = []
@@ -592,6 +606,76 @@ describe('api-twse', function() {
         assert.deepStrictEqual([r3.status, r3.nSaved, r3.failed], ['saved', 6, []], '快取寫入失敗不影響本次')
         assert.ok(logs.some((s) => s.startsWith('can not save twse report[FMTQIK] unit[2026-10] code[')))
         assert.ok(logs.every((s) => !s.includes(fdRoot) && !s.includes('a19c')), 'console不含路徑與資料名稱')
+    })
+
+    it('A20 交易日曆於同一次呼叫內跨報表只請求一次(env.shared): 當月與refetchDays之月各一次; 失敗亦共用(各報表之failed帶同一request); 下一次呼叫重取', async function() {
+        //TX-SRC-TWSE-4
+        let DS = ['instStock', 'instMarket', 'marginStock'] //三個報表
+        let cal = () => server.reqs().filter((v) => v.startsWith('FMTQIK'))
+        let r1 = await wd.saveData('a20', DS, mk({ dayStart: '2026-10-29' }))
+        assert.deepStrictEqual([cal(), r1.nSaved, r1.failed], [['FMTQIK 2026-10', 'FMTQIK 2026-11'], 18, []], '6個交易日 × 3報表, 交易日曆每月一個請求')
+        server.reset()
+        await wd.saveData('a20', DS, mk({ dayStart: '2026-10-29', refetchDays: ['2026-10-30'] }))
+        assert.deepStrictEqual(cal(), ['FMTQIK 2026-10', 'FMTQIK 2026-11'], 'refetchDays之月(不讀快取)與當月亦各一次')
+
+        server.reset()
+        let r2 = await wd.saveData('a20b', DS, mk({ dayStart: '2026-09-01' }))
+        assert.deepStrictEqual(cal(), ['FMTQIK 2026-09', 'FMTQIK 2026-10', 'FMTQIK 2026-11'])
+        assert.deepStrictEqual(r2.failed.map((f) => [f.report, f.unit, f.kind, f.attempts, f.request]), ['T86', 'BFI82U', 'MI_MARGN'].map((rep) => [rep, '2026-09', 'calendar-noData', 1, 1]), '一個請求供三報表: 各一筆, 同一request')
+        server.reset()
+        await wd.saveData('a20b', DS, mk({ dayStart: '2026-09-01' }))
+        assert.deepStrictEqual(cal(), ['FMTQIK 2026-09', 'FMTQIK 2026-11'], '失敗之結果不跨呼叫留存')
+
+        server.reset()
+        logs = []
+        server.override((report, key) => (report === 'FMTQIK' && key === '2026-10' ? { status: 500, body: 'x' } : undefined))
+        let r3 = await wd.saveData('a20c', DS, mk({ dayStart: '2026-10-29' }))
+        assert.deepStrictEqual(cal(), ['FMTQIK 2026-10', 'FMTQIK 2026-11'])
+        assert.deepStrictEqual(r3.failed.map((f) => [f.report, f.kind, f.request]), ['T86', 'BFI82U', 'MI_MARGN'].map((rep) => [rep, 'calendar-httpError', 1]))
+        assert.strictEqual(logs.filter((s) => s.includes('req[2026-10]')).length, 1, '請求只送一次, 紀錄一行')
+    })
+
+    it('A21 已存之檔不合格而來源本次無資料可寫: 保留原檔、記unrepaired、不寫無資料記號; 其後來源有資料即重抓修復', async function() {
+        //TX-API-2(w-dwdata-source 1.0.2之壞檔保留)
+        await wd.saveData('a21', 'instStock', mk({ dayStart: '2026-11-26' }))
+        let fpb = fpOf('a21', 'T86', '2026-11-27', 'body.gz')
+        let fph = fpOf('a21', 'T86', '2026-11-27', 'head.json')
+        fs.writeFileSync(fpb, 'garbage')
+        let h0 = fs.readFileSync(fph)
+        server.reset()
+        server.override((report, key) => (report === 'T86' && key === '2026-11-27' ? { body: { stat: STAT_NODATA } } : undefined))
+        let r = await wd.saveData('a21', 'instStock', mk({ dayStart: '2026-11-26' }))
+        assert.deepStrictEqual([r.status, r.failed.map((f) => [f.unit, f.kind]), r.nMarked, r.missing], ['failed', [['2026-11-27', 'unrepaired']], 0, []])
+        assert.deepStrictEqual([fs.readFileSync(fpb), fs.readFileSync(fph)], [Buffer.from('garbage'), h0], '兩檔原樣保留')
+        server.reset()
+        let r2 = await wd.saveData('a21', 'instStock', mk({ dayStart: '2026-11-26' }))
+        assert.deepStrictEqual([r2.status, r2.nSaved], ['saved', 1])
+    })
+
+    it('A22 共用之交易日曆限同一台北日: 呼叫中途跨日者其後之報表重取日曆, 剛過寬限之日不漏列', async function() {
+        //TX-SRC-TWSE-4、TX-SRC-TWSE-5(寬限依各報表列單位時之台北日)
+        setNow(Date.parse('2026-11-30T15:59:00Z')) //台北2026-11-30 23:59
+        let n = 0
+        server.override((report, key) => {
+            if (report === 'FMTQIK' && key === '2026-11') {
+                n++
+                return { body: fmtqikBody(key, n === 1 ? ['2026-11-27'] : ['2026-11-27', '2026-11-30']) } //11-30於第一次取日曆之後才公布
+            }
+            return key === '2026-11-30' ? { body: report === 'T86' ? t86Body(key) : bfiBody(key) } : undefined
+        })
+        let advance = traceAdvance(clock, events)
+        let crossed = false
+        let onTrace = (e) => {
+            if (!crossed && e.type === 'unit' && e.report === 'T86' && e.state === 'saved') {
+                crossed = true
+                clock.advance(2 * 60 * 1000) //台北2026-12-01 00:01, 11-30恰過24小時之寬限
+            }
+            return advance(e)
+        }
+        let res = await wd.saveData('a22', ['instStock', 'instMarket'], mk({ dayStart: '2026-11-27', onTrace }))
+        assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-11', 'T86 2026-11-27', 'FMTQIK 2026-11', 'FMTQIK 2026-12', 'BFI82U 2026-11-27', 'BFI82U 2026-11-30'])
+        assert.deepStrictEqual([res.nSaved, res.failed], [3, []])
+        assert.ok(fs.existsSync(calOf('a22', '2026-11')), '跨月後重取之整月快取')
     })
 
 })

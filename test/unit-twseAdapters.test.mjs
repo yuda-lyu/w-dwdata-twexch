@@ -36,19 +36,12 @@ describe('unit-twseAdapters', function() {
         assert.deepStrictEqual(bad, ['body of 2026-11-26 does not pass checkStored'])
     })
 
-    it('H2 keysOf: T86為代號、BFI82U為列之鍵之前綴、MI_MARGN為統計列與個股代號(加前綴); 不受checkStored之codes影響(依鍵提交以全集比較)', function() {
-        //TX-SRC-TWSE-6
-        let ck = (a, key, o, codes) => a.checkStored(buf(o), { state: 'data' }, { key }, codes)
-        let t = ck(ADAPTERS.T86, '2026-11-27', t86Body('2026-11-27', 4), new Set())
-        assert.deepStrictEqual(ADAPTERS.T86.keysOf(t.parsed), CODES.slice(0, 4))
-        assert.deepStrictEqual(ADAPTERS.T86.keysOf(ck(ADAPTERS.T86, '2026-11-27', t86Body('2026-11-27', 4), new Set(['2317'])).parsed), CODES.slice(0, 4), 'codes只影響轉換之列')
-        let bk = ['dealerSelf', 'dealerHedge', 'trust', 'foreignMainlandExDealer', 'foreignDealer', 'total']
-        assert.deepStrictEqual(ADAPTERS.BFI82U.keysOf(ck(ADAPTERS.BFI82U, '2026-11-27', bfiBody('2026-11-27'), null).parsed), bk)
-        assert.deepStrictEqual(ADAPTERS.BFI82U.keysOf(ck(ADAPTERS.BFI82U, '2026-11-27', bfiBody('2026-11-27'), new Set()).parsed), bk, 'codes為空Set(只驗不轉換)亦同')
-        let mk = ['sum:margin', 'sum:short', 'sum:marginAmount', 'stk:2330', 'stk:2317']
-        assert.deepStrictEqual(ADAPTERS.MI_MARGN.keysOf(ck(ADAPTERS.MI_MARGN, '2026-11-27', margnBody('2026-11-27', 2), null).parsed), mk)
-        assert.deepStrictEqual(ADAPTERS.MI_MARGN.keysOf(ck(ADAPTERS.MI_MARGN, '2026-11-27', margnBody('2026-11-27', 2), new Set()).parsed), mk, 'codes為空Set亦同')
-        assert.deepStrictEqual(ADAPTERS.MI_MARGN.keysOf(ck(ADAPTERS.MI_MARGN, '2026-11-27', margnBody('2026-11-27', 2), new Set(['2317'])).parsed), mk, 'codes只影響轉換之列')
+    it('H2 keysOf之組成: T86為代號、BFI82U為列之鍵之前綴、MI_MARGN為統計列與個股代號(加前綴); 以單位迴圈提交所用之parsed(codes為null)驗', function() {
+        //TX-SRC-TWSE-6: 鍵之組成由本案驗; 「以codes為null之parsed取鍵、非空本體不得空鍵、穩定不重複」由H1之checkAdapterContract驗(w-dwdata-source 1.0.2)
+        let keys = (a, o) => a.keysOf(a.checkStored(buf(o), { state: 'data' }, { key: '2026-11-27' }, null).parsed)
+        assert.deepStrictEqual(keys(ADAPTERS.T86, t86Body('2026-11-27', 4)), CODES.slice(0, 4))
+        assert.deepStrictEqual(keys(ADAPTERS.BFI82U, bfiBody('2026-11-27')), ['dealerSelf', 'dealerHedge', 'trust', 'foreignMainlandExDealer', 'foreignDealer', 'total'])
+        assert.deepStrictEqual(keys(ADAPTERS.MI_MARGN, margnBody('2026-11-27', 2)), ['sum:margin', 'sum:short', 'sum:marginAmount', 'stk:2330', 'stk:2317'])
     })
 
     it('H3 checkStored之記號與classifyEmpty: unconfirmed之本體須為「很抱歉」、notListed須為「查詢日期小於」, closed(證交所不產生)與不符者不合; 空回應之類別對應', function() {
