@@ -20,7 +20,7 @@
 | `src/WDwdataTwexch.mjs` | 入口:四函數(選項之讀取次序、資料集分組、交底層之 `runSave`/`runDownload`/`runRead`/`createSync`;執行參數之預設)與 `aggregateFutures` | TX-API-1~3 |
 | `src/runtime.mjs` | 時鐘之注入接縫(測試) | TX-API-2 |
 | `src/datasets.mjs` | 資料集之登錄(兩所)與指定之檢測(代號之有無與檢測) | TX-API-1 |
-| `src/days.mjs` | 曆日與月份之輔助(兩所共用;純函數) | TX-SRC-TWSE-4、TX-SRC-TAIFEX-4 |
+| `src/days.mjs` | 日期字串之輔助(兩所共用;只有字串運算,曆法運算用 wsemi) | TX-DAY-1 |
 | `src/sources/twse/reports.mjs` | 報表定義、解析、本體分類(純函數) | TX-SRC-TWSE-1~3、5 |
 | `src/sources/twse/calendar.mjs` | 交易日曆(FMTQIK)與其快取(來源自理之輔助資料) | TX-SRC-TWSE-4 |
 | `src/sources/twse/adapters.mjs` | 三報表之鉤子(`defineAdapter`) | TX-SRC-TWSE-6 |
@@ -57,6 +57,16 @@
 - 檢測先於連網、建夾、寫檔(V17);訊息不帶輸入值(V19、V20);陣列元素帶索引(`symbol[i]`、`opt.refetchDays[i]`).
 - 測試:`test/api-entrances.test.mjs` E1~E6.
 
+### TX-DAY-1 日期與曆法運算用 wsemi(2026-12-03;使用者裁示第 846 項;跨套件規格〈自有套件之共用依賴宣告〉二)
+
+- 曆法運算一律用 wsemi,不自寫(不以 `Date`/`Date.UTC` 組日期):月份序列 `getTimeBetween(月, 月, 'months')`、月末日 `getMonthLastDay`、加減年 `addYear`(2 月 29 日落在非閏年取 2 月 28 日)、日期是否存在 `isday`.相依 `wsemi ^1.9.97`(起 `getTimeBetween` 起訖相同回 `[tstart]`).不直接 `import dayjs`、`package.json` 不宣告 dayjs.
+- `src/days.mjs` 只留字串運算(`monthOf`、`maxDay`、`minDay`;字串之大小順序即時間順序).
+- wsemi 之函數遇無效輸入之回傳:`addYear`、`getMonthLastDay` 回 `''`(年份超出 0000~9999 亦同)、`getTimeBetween` 回 `[]`、`isday` 回 `false`(`dayOfSlash` 回 null).本套件之呼叫端,日期選項經 `isday`、單位鍵經 `isUnitKey` 檢測;今日來自來源時鐘(不另驗),故不另加守衛.`getTimeBetween` 以月比較,**起晚於迄之守衛(`from > to`)須留在呼叫端**(同月內起晚於迄時它仍回該月).
+- 已知不處理(只能由注入之時鐘達成,正式時鐘不可達):今日早於 0003 年時三大法人之窗起日 `addYear` 回 `''`,即視同無下界(未給起日者仍不列單位;明給之月請求範圍限該月);年份超過 9999 之時鐘字串(`+010000-01`).
+- 刻意不改:`reports.mjs` 之民國年加 1911(wsemi 無對應);時刻之解析與時鐘(`Date.parse(fetchedAt)`、`fixedOffsetClock`)非曆法運算;`test/tools/fakeTaifex.mjs` 之曆法保持獨立實作(假來源為測試之獨立參考,用同一套函數會使窗之起日等判準失去鑑別力).
+- 站點全集:`src/sources/taifex/adapters.mjs`(`windowStartOf`、`isOpenUnit`、`parseOf`、`listUnits`、`obtain`)、`src/sources/twse/adapters.mjs`(`listUnits`)、`src/sources/twse/calendar.mjs`(整月已過)、`src/sources/taifex/csv.mjs`(`dayOfSlash`)、`test/tools/liveNetwork.mjs`.盤點:Grep `src` 之 `Date\.UTC|getUTC|setUTC|new Date\(` 應為 0 筆,Grep `src` 與 `test` 之 `from 'dayjs` 應為 0 筆.
+- 測試:T10、T11、K7~K9、H5、H7.
+
 ### TX-SRC-TWSE-1 報表與欄位對應
 
 - 報表:T86(`selectType=ALLBUT0999`)、BFI82U、MI_MARGN(`selectType=ALL`)、FMTQIK;欄名、列名依名稱對應(MI_MARGN 個股表依位置並驗欄名與分組);**定義不同之欄分鍵**:T86 之「外資…」→`foreign*`、「外陸資…(不含外資自營商)」→`foreignMainlandExDealer*`、「外資自營商…」→`foreignDealer*`;BFI82U 之「外資」→`foreign`、「外資及陸資」→`foreignMainland`、「外資及陸資(不含外資自營商)」→`foreignMainlandExDealer`、「外資自營商」→`foreignDealer`.
@@ -77,7 +87,7 @@
 
 - 每月一個 FMTQIK 請求(經 `env.fetch`,受底層之節制、重試與停抓;請求標籤 `label` 為月份,紀錄印 `req[YYYY-MM]`);**同一次呼叫、同一台北日內各報表共用同一月之結果**(`env.shared`,鍵 `FMTQIK:<YYYY-MM>:<今日>`;含失敗者,各報表各記一筆 `failed`、同一 `request`;不跨呼叫留存;呼叫中途跨日者其後之報表重讀——各報表依列單位當時之今日判寬限,沿用舊日曆會漏列剛過寬限之日,A22);整月已過(月末早於台北之今日;今日為月末不算)且有交易日者,回應原樣原子寫入 `<root>/twse/FMTQIK/<YYYY>/<YYYY-MM>.json`(跨呼叫之快取,來源自理);讀快取時重驗 stat、date 與各日,不合即重取;已過完之月回無資料或 0 個交易日為失敗(不當作無交易日;kind 冠 `calendar-`,記於所列之報表、單位為 `YYYY-MM`、帶該請求之 `request`;請求本身之失敗亦同,如 `calendar-httpError`),當月回無資料為無交易日;`opt.refetchDays` 所在之月不讀快取;快取寫入失敗只印報表、月份與錯誤碼(不含路徑),不影響本次.
 - `failed[].unit` 之月份不可省:無資料與 0 個交易日之失敗沒有請求失敗之紀錄行,結果物件之 `unit` 是唯一指出月份之處(`label` 只進紀錄).
-- 站點:`src/sources/twse/calendar.mjs`.測試:U8、H5、A1、A3、A4、A11、A19、A20、A22.
+- 站點:`src/sources/twse/calendar.mjs`.測試:U8、H5(列單位逐月取日曆)、H7(整月已過之界)、A1、A3、A4、A11、A19、A20、A22.
 
 ### TX-SRC-TWSE-5 空回應之類別與寬限
 
@@ -114,7 +124,7 @@
 - 開放中(`isOpen(unit, env, stored)`):已存本體之取得日(台北)不晚於該月末日者開放(`stored.fetchedAt` 無效或未存者亦開放),下次呼叫重取並依鍵提交——不論其間隔了多少月;月後重取而本體位元組相同者底層只更新表頭(事件 `refreshed`,計入 `nUnchanged`),其後略過;新回應未涵蓋舊鍵者(`shrunk`)取得時刻不前進,開放中之月維持開放、每次呼叫重取(以 refetch 重取之已結束月不受此限);月結束後取得者完成(事後更正以 refetch);月後寫入之無資料記號亦完成、不自動重驗(`recheckMissing`;原「前一月」整月自動重取已不存在,F14 第 4 段).前提:來源於資料當日公布(台北次月首日起取得之月視為完整).
 - 空回應:當月為 `transient`(不寫);已結束之月為 `unconfirmed` 記號(記入 missing;recheckMissing 重驗;G2);代號打錯者各已結束之月皆成記號(G7:可見而不靜默).
 - 由底層提供而於期交所資料集證明:刪除或損壞之中間月補抓(G1,F4)、某月失敗續抓他月(G3,F6)、少列不覆蓋(依鍵;G13,F7)、`refetchDays` 之月與 `refetchRecent` 之最近 N 月重取(§4 第 7 點,F12).
-- 站點:`src/sources/taifex/adapters.mjs`、`src/days.mjs`.測試:K2~K4(K3 開放之邊界:月末台北 23:59:59.999 與次月 00:00)、T10;F3~F9、F12、F14(其後整月未存仍補重取;位元組相同只更新表頭;少列者維持開放;月後首取之記號不自動重驗)、F15(離窗月之壞檔與窗切入之月中存檔).
+- 站點:`src/sources/taifex/adapters.mjs`、`src/days.mjs`.測試:K2~K4(K3 開放之邊界:月末台北 23:59:59.999 與次月 00:00)、K7~K9(月份序列、請求範圍、可查窗與月末;TX-DAY-1);F3~F9、F12、F14(其後整月未存仍補重取;位元組相同只更新表頭;少列者維持開放;月後首取之記號不自動重驗)、F15(離窗月之壞檔與窗切入之月中存檔).
 
 ### TX-SRC-TAIFEX-5 鉤子(w-dwdata-source 之契約)
 
@@ -136,6 +146,7 @@
 
 ## 破壞性變更紀錄
 
+- 2026-12-03(1.0.3 發布後;日期運算改用 wsemi,第 846 項):公開介面與正常輸入之行為不變(改前 dist 與改後 dist 之請求序列、結果與讀回之列相同);差異只在本套件正常運作寫不出之邊界——年份 0000~0099 之月末依該年之曆(原對映為 19xx):本套件不寫出此類月檔(期貨行情夾至首日、三大法人窗外不送出),手工放入者其跨月之列由「收」改為「檔案不合格」(`readData` reject);迄月 9999-12 之月份序列不再多列(原多列約 108 萬個月);內部檔 `src/days.mjs` 刪除 `monthsOf`、`lastDayOf`、`addDays`、`addMonths`、`addYears`,`src/sources/twse/calendar.mjs` 不再轉出前二者.
 - 2026-12-03(1.0.1 發布後;改用 w-dwdata-source 1.0.2):`failed` 每筆多 `request`;期交所之月改依取得時刻判開放(原「當月與前一月」皆重取;前一月之無資料記號不再自動重驗);同一次呼叫(同一台北日)之各報表共用交易日曆(含失敗),紀錄多 `req[YYYY-MM]`;`readData` 遇只有本體之單位 reject(原靜默略過);壞檔而來源無資料可寫記 `unrepaired` 並保留(原以無資料記號覆寫);`opt.timeGrace` 收任意非負安全整數;`onTrace` 之 `unit` 多狀態 `refreshed`、單位迴圈之 `halt` 另帶 `req`、`request`.
 - 2026-12-03(未發布前;第 2 輪之 b):加期交所之 `futures`、`instFutures`、`opt.endpoint.taifex`、入口之 `aggregateFutures`;資料集之錯誤訊息列出新資料集;`opt.endpoint` 之錯誤訊息之鍵為 `'twse', 'taifex'`.
 - 2026-12-03(未發布前;改接 w-dwdata-source):`opt.timeInterval` → `opt.timeRequestGap`;`opt.proxy` 給了即拒;表頭 v1 → v2(`origin` → `endpoint`,加 `fmt`、`sha256`;舊檔一律重抓);`shrunk` 改 `{ nOld, nNew, nLost }`;`status` 加 `'anomaly'`;結果加 `added`、`changed`、`notInResponse`、`nUnchanged`、`haltedKeys`、`stopped`;交易日曆之失敗記於所列之報表(kind 冠 `calendar-`);交易日曆之快取改為 `<YYYY-MM>.json`;`readData` 之壞檔訊息改為底層之固定訊息.
@@ -145,12 +156,12 @@
 | 檔 | 案 | 規則 |
 |---|---|---|
 | `test/unit-twseReports.test.mjs` | U1~U13 | TX-SRC-TWSE-1~3、5 |
-| `test/unit-twseAdapters.test.mjs` | H1~H6 | TX-API-1;TX-SRC-TWSE-1、3~6 |
+| `test/unit-twseAdapters.test.mjs` | H1~H7 | TX-API-1;TX-DAY-1;TX-SRC-TWSE-1、3~6 |
 | `test/api-twse.test.mjs` | A1~A22 | TX-API-1~2;TX-SRC-TWSE-3~5 |
 | `test/api-entrances.test.mjs` | E1~E6 | TX-API-1、TX-API-3 |
-| `test/unit-taifexParse.test.mjs` | T1~T10 | TX-SRC-TAIFEX-1~4 |
+| `test/unit-taifexParse.test.mjs` | T1~T11 | TX-DAY-1;TX-SRC-TAIFEX-1~4 |
 | `test/unit-taifexAggregate.test.mjs` | G1~G6 | TX-SRC-TAIFEX-6 |
-| `test/unit-taifexAdapters.test.mjs` | K1~K6 | TX-SRC-TAIFEX-1、2、4、5 |
+| `test/unit-taifexAdapters.test.mjs` | K1~K9 | TX-DAY-1;TX-SRC-TAIFEX-1、2、4、5 |
 | `test/api-taifex.test.mjs` | F1~F15 | TX-API-1、2;TX-SRC-TAIFEX-1~6 |
 
-合計 84 案(證交所與介面 47、期交所 37).期交所之夾具為實查之回應(`test/fixtures/taifex-*.csv`,以 UTF-8 存、測試時以 `test/tools/big5.mjs` 還原為 Big5);假期交所 `test/tools/fakeTaifex.mjs` 對起日晚於迄日或在未來之請求記入 violations,`api-taifex` 結束時斷言為空.骨架類之測試(第一輪之 `unit-core` K1~K7、`api-core` B1~B7)已由 w-dwdata-source 自帶之測試涵蓋(對照見 `sgud/state/state.md`).
+合計 89 案(證交所與介面 48、期交所 41).期交所之夾具為實查之回應(`test/fixtures/taifex-*.csv`,以 UTF-8 存、測試時以 `test/tools/big5.mjs` 還原為 Big5);假期交所 `test/tools/fakeTaifex.mjs` 對起日晚於迄日或在未來之請求記入 violations,`api-taifex` 結束時斷言為空.骨架類之測試(第一輪之 `unit-core` K1~K7、`api-core` B1~B7)已由 w-dwdata-source 自帶之測試涵蓋(對照見 `sgud/state/state.md`).

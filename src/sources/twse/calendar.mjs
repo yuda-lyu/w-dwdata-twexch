@@ -1,12 +1,12 @@
 import fs from 'fs'
 import path from 'path'
 import fsWriteBufferAtomic from 'wsemi/src/fsWriteBufferAtomic.mjs'
+import getMonthLastDay from 'wsemi/src/getMonthLastDay.mjs'
 import { showCode } from 'w-dwdata-source/src/WDwdataSource.mjs'
-import { monthsOf, lastDayOf } from '../../days.mjs'
 import { decodeBody, parseResponse, classifyTwseBody, urlOf } from './reports.mjs'
 
 
-//calendar, 證交所之交易日曆(每月市場成交資訊FMTQIK; 來源自理之輔助資料, w-dwdata-source之rulebook_users〈日報型〉): 已過完之月之回應原樣快取於<來源資料夾>/FMTQIK/<YYYY>/<YYYY-MM>.json(原子寫入; 讀取時重驗stat、date與各日, 不合即重取), 未過完之月一律請求; 同一次呼叫、同一台北日內各報表共用同一月之結果(env.shared, 含失敗者); 月份之輔助(monthsOf、lastDayOf)在src/days.mjs(各來源共用), 此處轉出
+//calendar, 證交所之交易日曆(每月市場成交資訊FMTQIK; 來源自理之輔助資料, w-dwdata-source之rulebook_users〈日報型〉): 已過完之月之回應原樣快取於<來源資料夾>/FMTQIK/<YYYY>/<YYYY-MM>.json(原子寫入; 讀取時重驗stat、date與各日, 不合即重取), 未過完之月一律請求; 同一次呼叫、同一台北日內各報表共用同一月之結果(env.shared, 含失敗者)
 
 
 //fileOf, 某月之快取檔(env.fdSource為null時不快取)
@@ -37,7 +37,7 @@ let daysOfBody = (body, ym) => {
  * @returns {Promise} resolve回傳 { ok: true, days } 或 { ok: false, failed: { unit, kind, httpStatus, attempts, request } }
  */
 let readTradingDays = async (env, ym) => {
-    let done = lastDayOf(ym) < env.today
+    let done = getMonthLastDay(ym) < env.today
     let fp = fileOf(env.fdSource, ym)
     let force = env.forceDays.some((d) => d.startsWith(ym))
     if (done && fp !== null && !force) {
@@ -98,4 +98,4 @@ let getTradingDays = async (env, ym) => {
 }
 
 
-export { monthsOf, lastDayOf, getTradingDays }
+export { getTradingDays }

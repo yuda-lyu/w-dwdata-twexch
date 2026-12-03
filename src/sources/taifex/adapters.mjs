@@ -1,5 +1,8 @@
+import addYear from 'wsemi/src/addYear.mjs'
+import getMonthLastDay from 'wsemi/src/getMonthLastDay.mjs'
+import getTimeBetween from 'wsemi/src/getTimeBetween.mjs'
 import { defineAdapter, fixedOffsetClock } from 'w-dwdata-source/src/WDwdataSource.mjs'
-import { monthsOf, lastDayOf, monthOf, addYears, maxDay, minDay } from '../../days.mjs'
+import { monthOf, maxDay, minDay } from '../../days.mjs'
 import { readAlert, toSlash } from './csv.mjs'
 import { parseFutures } from './futures.mjs'
 import { parseInstitutional } from './institutional.mjs'
@@ -38,7 +41,7 @@ let PATHS = { futures: 'futDataDown', instFutures: 'futContractsDateDown' }
 let firstOfFutures = (code) => (Object.prototype.hasOwnProperty.call(FUTURES_FIRST, code) ? FUTURES_FIRST[code] : FUTURES_EARLIEST)
 
 //windowStartOf, 三大法人於某日(台北之今日)之可查範圍之起日
-let windowStartOf = (today) => addYears(today, -INST_WINDOW_YEARS)
+let windowStartOf = (today) => addYear(today, -INST_WINDOW_YEARS)
 
 
 /**
@@ -103,7 +106,7 @@ let fetchedDayOf = (head) => {
 //isOpenUnit, 開放中之月(底層之isOpen): 已存之本體之取得日(台北)不晚於該月末日者, 該月其後之列可能未含, 故重取; 取得時刻不明者(未存、壞檔)亦開放
 let isOpenUnit = (unit, env, stored) => {
     let day = fetchedDayOf(stored)
-    return day === null || day <= lastDayOf(unit.key)
+    return day === null || day <= getMonthLastDay(unit.key)
 }
 
 
@@ -124,7 +127,7 @@ let makeAdapter = (dataset, code) => {
 
     //parseOf, 某單位之解析(範圍: 該月之首日至末日, 不晚於upTo)
     let parseOf = (body, key, upTo, convert) => {
-        let to = upTo === null ? lastDayOf(key) : minDay(lastDayOf(key), upTo)
+        let to = upTo === null ? getMonthLastDay(key) : minDay(getMonthLastDay(key), upTo)
         return parse(body, { code, from: `${key}-01`, to, convert })
     }
 
@@ -136,7 +139,7 @@ let makeAdapter = (dataset, code) => {
             from = maxDay(from, first)
         }
         let to = env.to !== null && env.to < env.today ? env.to : env.today
-        let units = from > to ? [] : monthsOf(from, to).map((key) => ({ key }))
+        let units = from > to ? [] : getTimeBetween(monthOf(from), monthOf(to), 'months').map((key) => ({ key }))
         return { units, failed: [], pending: 0 }
     }
 
@@ -144,11 +147,11 @@ let makeAdapter = (dataset, code) => {
     let obtain = async (unit, env) => {
         let key = unit.key
         let first = firstOf(env.today)
-        if (lastDayOf(key) < first) {
+        if (getMonthLastDay(key) < first) {
             return isFut ? { kind: 'invalid' } : { kind: 'empty', result: { empty: 'window' } }
         }
         let ts = maxDay(`${key}-01`, first)
-        let te = minDay(lastDayOf(key), env.today)
+        let te = minDay(getMonthLastDay(key), env.today)
         if (ts > te) {
             return { kind: 'invalid' } //不送出(來源對起日晚於迄日或在未來者回HTTP 520)
         }

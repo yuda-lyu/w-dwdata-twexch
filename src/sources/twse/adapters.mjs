@@ -1,7 +1,9 @@
 import isday from 'wsemi/src/isday.mjs'
+import getTimeBetween from 'wsemi/src/getTimeBetween.mjs'
 import { defineAdapter, fixedOffsetClock } from 'w-dwdata-source/src/WDwdataSource.mjs'
+import { monthOf } from '../../days.mjs'
 import { ENDPOINT, REPORTS, DATASETS, decodeBody, classifyStat, parseResponse, classifyTwseBody, urlOf } from './reports.mjs'
-import { monthsOf, getTradingDays } from './calendar.mjs'
+import { getTradingDays } from './calendar.mjs'
 
 
 //adapters, 證交所之報表鉤子(w-dwdata-source之defineAdapter; 契約見該套件sgud/rule/rulebook_contract.md): 單位為「報表 × 交易日」(每報表每日一檔, 依年分桶), 本體為回應之原樣(fmt為'json'), 依鍵提交為'replace'(鍵為代號或列名; 新鍵集須涵蓋舊鍵集才寫)
@@ -40,7 +42,7 @@ let makeReport = (report) => {
         if (from > to) {
             return { units, failed, pending }
         }
-        for (let ym of monthsOf(from, to)) {
+        for (let ym of getTimeBetween(monthOf(from), monthOf(to), 'months')) {
             if (env.stopped()) {
                 break
             }

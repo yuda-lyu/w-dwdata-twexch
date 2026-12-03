@@ -1,5 +1,6 @@
 import assert from 'assert'
 import fs from 'fs'
+import getMonthLastDay from 'wsemi/src/getMonthLastDay.mjs'
 import { checkAdapterContract } from 'w-dwdata-source/test/tools/adapterContract.mjs'
 import { adapterOf, makeAdapter, CLOCK, FUTURES_FIRST, checkFuturesCode, checkInstCode } from '../src/sources/taifex/adapters.mjs'
 import toBig5 from './tools/big5.mjs'
@@ -96,6 +97,80 @@ describe('unit-taifexAdapters', function() {
         assert.deepStrictEqual(['TX', 'mtx', 'TE', 'A1B2C3', 'ALL', '1TX', 'TOOLONG', '', 'T X', null, 5].map(checkFuturesCode), ['TX', 'MTX', 'TE', 'A1B2C3', null, null, null, null, null, null, null])
         assert.deepStrictEqual(['TXF', 'mxf', 'ALL', 'all', '12345678', '123456789', '', 'T-F', undefined].map(checkInstCode), ['TXF', 'MXF', 'ALL', 'ALL', '12345678', null, null, null, null])
         assert.deepStrictEqual(FUTURES_FIRST, { TX: '1998-07-21', MTX: '2001-04-09' })
+    })
+
+    it('K7 listUnits之月份序列: 起訖同月(含同日)只列該月、跨年依序、起晚於迄(同月內亦然)與起日在未來者不列、迄日夾至今日、起日夾至最早日; 迄月9999-12不多列', async function() {
+        //TX-SRC-TAIFEX-4(單位為月; 範圍夾在最早日與台北之今日之間)
+        let keys = async (a, from, to, today) => (await a.listUnits({ from, to, today })).units.map((u) => u.key)
+        let tx = adapterOf('futures', 'TX')
+        assert.deepStrictEqual(await keys(tx, '2026-07-01', '2026-07-31', '2026-12-03'), ['2026-07'], '起訖同月')
+        assert.deepStrictEqual(await keys(tx, '2026-07-15', '2026-07-15', '2026-12-03'), ['2026-07'], '起訖同日')
+        assert.deepStrictEqual(await keys(tx, '2025-11-15', '2026-02-01', '2026-12-03'), ['2025-11', '2025-12', '2026-01', '2026-02'], '跨年')
+        assert.deepStrictEqual(await keys(tx, null, null, '1998-09-30'), ['1998-07', '1998-08', '1998-09'], '預設自首日之月至今日之月')
+        assert.deepStrictEqual(await keys(tx, '1990-01-01', null, '1998-07-21'), ['1998-07'], '起日夾至首日; 今日即首日')
+        assert.deepStrictEqual(await keys(tx, '2026-07-10', '2026-07-05', '2026-12-03'), [], '起晚於迄(同月)')
+        assert.deepStrictEqual(await keys(tx, '2026-08-01', '2026-07-01', '2026-12-03'), [], '起晚於迄(跨月)')
+        assert.deepStrictEqual(await keys(tx, '2027-01-01', null, '2026-12-03'), [], '起日在未來')
+        assert.deepStrictEqual(await keys(tx, '2026-11-01', '2027-05-01', '2026-12-03'), ['2026-11', '2026-12'], '迄日夾至今日')
+        let edge = await keys(tx, '9999-11-01', null, '9999-12-31')
+        assert.deepStrictEqual([edge.length, edge.slice(0, 3)], [2, ['9999-11', '9999-12']], '迄月9999-12')
+    })
+
+    it('K8 obtain之請求範圍與三大法人之可查窗: 該月首日(或最早日、窗之起日)至月末(閏年2月29日、平年28日、12月31日)或今日之較早者; 早於最早日之月不送出; 窗之起日為今日前推3年(今日2月29日者為2月28日)', async function() {
+        //TX-SRC-TAIFEX-4
+        let sent = []
+        let fetch = async (req) => {
+            let f = new URLSearchParams(req.body)
+            sent.push([f.get('queryStartDate'), f.get('queryEndDate')])
+            return { kind: 'ok', body: Buffer.from('x') }
+        }
+        let ask = async (a, key, today) => {
+            let r = await a.obtain({ key }, { today, endpoint: 'http://127.0.0.1/', fetch })
+            return r.kind === 'ok' ? sent.pop() : r
+        }
+        let tx = adapterOf('futures', 'TX')
+        assert.deepStrictEqual(await ask(tx, '2024-02', '2026-12-03'), ['2024/02/01', '2024/02/29'], '閏年之月末')
+        assert.deepStrictEqual(await ask(tx, '2000-02', '2026-12-03'), ['2000/02/01', '2000/02/29'], '世紀之閏年')
+        assert.deepStrictEqual(await ask(tx, '2026-02', '2026-12-03'), ['2026/02/01', '2026/02/28'], '平年之月末')
+        assert.deepStrictEqual(await ask(tx, '2025-12', '2026-12-03'), ['2025/12/01', '2025/12/31'], '年末')
+        assert.deepStrictEqual(await ask(tx, '2026-12', '2026-12-03'), ['2026/12/01', '2026/12/03'], '當月夾至今日')
+        assert.deepStrictEqual(await ask(tx, '2026-12', '2026-12-31'), ['2026/12/01', '2026/12/31'], '今日即月末')
+        assert.deepStrictEqual(await ask(tx, '1998-07', '2026-12-03'), ['1998/07/21', '1998/07/31'], '代號之首日')
+        assert.deepStrictEqual(await ask(tx, '1998-06', '2026-12-03'), { kind: 'invalid' })
+        assert.strictEqual(sent.length, 0, '早於首日之月未送出')
+        let txf = adapterOf('instFutures', 'TXF')
+        assert.deepStrictEqual(await ask(txf, '2025-02', '2028-02-29'), ['2025/02/28', '2025/02/28'], '今日2月29日: 窗之起日為2025-02-28')
+        assert.deepStrictEqual(await ask(txf, '2025-03', '2028-02-29'), ['2025/03/01', '2025/03/31'])
+        assert.deepStrictEqual(await ask(txf, '2025-01', '2028-02-29'), { kind: 'empty', result: { empty: 'window' } }, '整月在窗外')
+        assert.deepStrictEqual(await ask(txf, '2024-02', '2027-02-28'), ['2024/02/28', '2024/02/29'], '平年2月28日前推3年為2024-02-28(非月末)')
+        assert.strictEqual(sent.length, 0)
+        let keys = async (today) => (await txf.listUnits({ from: null, to: null, today })).units.map((u) => u.key)
+        let w = await keys('2028-02-29')
+        assert.deepStrictEqual([w.length, w[0], w[w.length - 1]], [37, '2025-02', '2028-02'], '未給起日者自窗之起日之月至今日之月')
+        assert.deepStrictEqual(await keys('0002-06-15'), [], '窗之起日早於0000年(無法表示)者不列單位')
+        assert.deepStrictEqual(await ask(txf, '0000-01', '0002-06-15'), ['0000/01/01', '0000/01/31'], '同上之今日而明給該月: 請求範圍仍限該月')
+    })
+
+    it('K9 月末之判定: 年份0000~0099依該年之曆(不對映為19xx); checkStored收月末之列而拒次月首日之列; isUnitKey所收之鍵皆有月末', function() {
+        //TX-SRC-TAIFEX-4
+        let a = adapterOf('futures', 'TX')
+        let open = (key, fetchedAt) => a.isOpen({ key }, {}, { state: 'data', fetchedAt })
+        assert.deepStrictEqual([open('0050-02', '0050-02-28T15:59:59.999Z'), open('0050-02', '0050-02-28T16:00:00.000Z')], [true, false])
+        assert.deepStrictEqual([open('0000-02', '0000-02-29T15:59:59.999Z'), open('0000-02', '0000-02-29T16:00:00.000Z')], [true, false], '0000年為閏年')
+        let row = (d) => toBig5([HEAD_FUT, `${d},TX,202402  ,1,1,1,1,-,-,2,-,-,1,2,10,-9,,一般,,`].join('\n') + '\n')
+        let ok = (key, d) => a.checkStored(row(d), head('data'), { key }, new Set()).ok
+        let cases = [['2024-02', '2024/02/29', '2024/03/01'], ['2026-02', '2026/02/28', '2026/03/01'], ['2025-12', '2025/12/31', '2026/01/01'], ['0050-02', '0050/02/28', '0050/03/01']]
+        assert.deepStrictEqual(cases.map(([key, last, next]) => [ok(key, last), ok(key, next)]), cases.map(() => [true, false]))
+        //取得日在次月者, 範圍之上限仍為該月末日(非取得日)
+        let late = (d) => a.checkStored(row(d), head('data', '2026-03-02T02:00:00.000Z'), { key: '2026-02' }, new Set()).ok
+        assert.deepStrictEqual([late('2026/02/28'), late('2026/03/01'), late('2026/03/02')], [true, false, false])
+        for (let y of ['0000', '0099', '0100', '1998', '9999']) {
+            for (let m = 1; m <= 12; m++) {
+                let key = `${y}-${String(m).padStart(2, '0')}`
+                assert.deepStrictEqual([a.isUnitKey(key), getMonthLastDay(key).slice(0, 7)], [true, key])
+            }
+        }
+        assert.deepStrictEqual(['2026-13', '2026-00', '999-01', '10000-01'].map((k) => a.isUnitKey(k)), [false, false, false, false])
     })
 
 })

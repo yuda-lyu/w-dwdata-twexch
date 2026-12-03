@@ -3,8 +3,8 @@ import fs from 'fs'
 import { parseFutures, FUTURES_FIELDS, FUTURES_NAMES } from '../src/sources/taifex/futures.mjs'
 import { parseInstitutional, INSTITUTIONAL_FIELDS, INSTITUTIONAL_NAMES } from '../src/sources/taifex/institutional.mjs'
 import { classifyBody, classifyStatus } from '../src/sources/taifex/adapters.mjs'
-import { readAlert } from '../src/sources/taifex/csv.mjs'
-import { monthsOf, lastDayOf, monthOf, addDays, addMonths, addYears, maxDay, minDay } from '../src/days.mjs'
+import { readAlert, dayOfSlash } from '../src/sources/taifex/csv.mjs'
+import { monthOf, maxDay, minDay } from '../src/days.mjs'
 import toBig5 from './tools/big5.mjs'
 import { HEAD_FUT, HEAD_INST, alertPage } from './tools/fakeTaifex.mjs'
 
@@ -162,14 +162,16 @@ describe('unit-taifexParse', function() {
         assert.deepStrictEqual([readAlert(alertPage('查無資料')), readAlert(respF(OKF))], ['查無資料', null])
     })
 
-    it('T10 曆日之輔助(src/days.mjs, 各來源共用): 跨月與跨年之月份序列、閏年之月末、加減日與月與年(2月29日)、較晚與較早', function() {
-        //TX-SRC-TAIFEX-4(單位為月)
-        assert.deepStrictEqual(monthsOf('2025-11-15', '2026-02'), ['2025-11', '2025-12', '2026-01', '2026-02'])
-        assert.deepStrictEqual([lastDayOf('2024-02'), lastDayOf('2026-02-10'), lastDayOf('2026-12')], ['2024-02-29', '2026-02-28', '2026-12-31'])
-        assert.deepStrictEqual([addDays('2026-12-31', 1), addDays('2024-03-01', -1), addDays('1998-07-21', 0)], ['2027-01-01', '2024-02-29', '1998-07-21'])
-        assert.deepStrictEqual([addMonths('2026-01', -1), addMonths('2026-12', 1), addMonths('2026-05', -17)], ['2025-12', '2027-01', '2024-12'])
-        assert.deepStrictEqual([addYears('2026-12-02', -3), addYears('2024-02-29', -3), addYears('2027-02-28', -3)], ['2023-12-02', '2021-02-28', '2024-02-28'])
-        assert.deepStrictEqual([maxDay('2026-01-02', '2026-01-10'), minDay('2026-01-02', '2026-01-10'), monthOf('2026-07-03')], ['2026-01-10', '2026-01-02', '2026-07'])
+    it('T10 日期字串之輔助(src/days.mjs, 各來源共用): 較晚與較早(相同者亦可)、日期所屬之月', function() {
+        //TX-SRC-TAIFEX-4(單位為月; 曆法運算用wsemi, 其呼叫點之案見unit-taifexAdapters之K7~K9、unit-twseAdapters之H5、H7)
+        assert.deepStrictEqual([maxDay('2026-01-02', '2026-01-10'), minDay('2026-01-02', '2026-01-10'), maxDay('2026-02', '2026-02'), monthOf('2026-07-03')], ['2026-01-10', '2026-01-02', '2026-02', '2026-07'])
+    })
+
+    it('T11 回應之日期(dayOfSlash): 須為存在之曆日(閏年與世紀年、月與日之界外), 非斜線寫法為null; 前後空白去除', function() {
+        //TX-SRC-TAIFEX-2(日期為存在之曆日)
+        assert.deepStrictEqual(['2024/02/29', '2000/02/29', '2026/12/31', ' 2026/07/01 ', '0000/02/29'].map(dayOfSlash), ['2024-02-29', '2000-02-29', '2026-12-31', '2026-07-01', '0000-02-29'])
+        let bad = ['2026/02/29', '1900/02/29', '2026/04/31', '2026/13/01', '2026/00/10', '2026/07/00', '2026-07-01', '2026/7/1', '20260701', '', '2026/07/01x', '2026-07/01']
+        assert.deepStrictEqual(bad.map(dayOfSlash), bad.map(() => null))
     })
 
 })

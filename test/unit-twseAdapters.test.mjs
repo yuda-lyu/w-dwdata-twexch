@@ -2,14 +2,37 @@ import assert from 'assert'
 import fs from 'fs'
 import { checkAdapterContract } from 'w-dwdata-source/test/tools/adapterContract.mjs'
 import { ADAPTERS, CLOCK } from '../src/sources/twse/adapters.mjs'
-import { monthsOf, lastDayOf } from '../src/sources/twse/calendar.mjs'
 import { REPORTS, DATASETS as REPORT_DATASETS } from '../src/sources/twse/reports.mjs'
 import { DATASETS } from '../src/datasets.mjs'
 import { CODES, STAT_NODATA, STAT_BEFORE, STAT_AFTER, t86Body, t86Expect, bfiBody, margnBody } from './tools/fixtureTwse.mjs'
 
 
-//規格: sgud/rule/rulebook.md 之 TX-SRC-TWSE-6(證交所之鉤子合於w-dwdata-source之契約: 鍵之字典序即時間序、本體可過checkStored、keysOf為穩定且不重複之字串、replace)、TX-SRC-TWSE-4(交易日曆之月份輔助)、TX-SRC-TWSE-5(空回應之類別)
+//規格: sgud/rule/rulebook.md 之 TX-SRC-TWSE-6(證交所之鉤子合於w-dwdata-source之契約: 鍵之字典序即時間序、本體可過checkStored、keysOf為穩定且不重複之字串、replace)、TX-SRC-TWSE-4(交易日曆之月份序列與整月已過)、TX-SRC-TWSE-5(空回應之類別)
 let buf = (o) => Buffer.from(JSON.stringify(o), 'utf8')
+
+//listCalendar, 以替身之env呼叫T86之listUnits: 交易日曆之請求(env.fetch之label為月份)一律回「0個交易日」; 回傳所請求之月與failed
+let listCalendar = async (from, to, today) => {
+    let asked = []
+    let env = {
+        from,
+        to,
+        today,
+        now: Date.parse(`${today}T00:00:00Z`),
+        timeGrace: 0,
+        clock: CLOCK,
+        stopped: () => false,
+        shared: new Map(),
+        forceDays: [],
+        fdSource: null,
+        endpoint: 'http://127.0.0.1/',
+        fetch: async (req, classify, opt) => {
+            asked.push(opt.label)
+            return { kind: 'ok', result: { days: [] }, body: Buffer.from('{}') }
+        },
+    }
+    let r = await ADAPTERS.T86.listUnits(env)
+    return { asked, failed: r.failed.map((f) => `${f.unit} ${f.kind}`) }
+}
 
 
 describe('unit-twseAdapters', function() {
@@ -78,16 +101,28 @@ describe('unit-twseAdapters', function() {
         assert.strictEqual(a.unitKeyOfDay('2026-11-27'), '2026-11-27')
     })
 
-    it('H5 台北之時鐘(fixedOffsetClock(480))與月份之輔助: 跨日之界、跨年之月份序列、閏年之月末', function() {
+    it('H5 台北之時鐘(fixedOffsetClock(480)): 跨日之界; listUnits逐月取交易日曆: 起訖同月只該月一次、跨年依序、起晚於迄不請求、起日夾至報表之最早日', async function() {
         //TX-SRC-TWSE-4、TX-SRC-TWSE-5(寬限自台北00:00起算)
         assert.strictEqual(CLOCK.dayOf(Date.parse('2026-11-27T15:59:59.999Z')), '2026-11-27')
         assert.strictEqual(CLOCK.dayOf(Date.parse('2026-11-27T16:00:00Z')), '2026-11-28')
         assert.strictEqual(CLOCK.midnightOf('2026-11-28'), Date.parse('2026-11-27T16:00:00Z'))
-        assert.deepStrictEqual(monthsOf('2025-11-15', '2026-02-01'), ['2025-11', '2025-12', '2026-01', '2026-02'])
-        assert.deepStrictEqual(monthsOf('2026-02-01', '2026-02-28'), ['2026-02'])
-        assert.strictEqual(lastDayOf('2024-02'), '2024-02-29')
-        assert.strictEqual(lastDayOf('2026-02'), '2026-02-28')
-        assert.strictEqual(lastDayOf('2026-12'), '2026-12-31')
+        let asked = async (from, to) => (await listCalendar(from, to, '2026-12-03')).asked
+        assert.deepStrictEqual(await asked('2026-07-01', '2026-07-31'), ['2026-07'], '起訖同月')
+        assert.deepStrictEqual(await asked('2026-07-15', '2026-07-15'), ['2026-07'], '起訖同日')
+        assert.deepStrictEqual(await asked('2025-11-15', '2026-02-01'), ['2025-11', '2025-12', '2026-01', '2026-02'], '跨年')
+        assert.deepStrictEqual(await asked('2026-07-10', '2026-07-05'), [], '起晚於迄(同月)')
+        assert.deepStrictEqual(await asked(null, '2012-06-30'), ['2012-05', '2012-06'], 'T86之最早日2012-05-02')
+        let edge = (await listCalendar('9999-11-01', null, '9999-12-31')).asked
+        assert.deepStrictEqual([edge.length, edge.slice(0, 3)], [2, ['9999-11', '9999-12']], '迄月9999-12')
+    })
+
+    it('H7 交易日曆之整月已過: 今日為月末(閏年2月29日、平年2月28日、12月31日)不算已過, 次日起算; 已過之月回0個交易日為失敗', async function() {
+        //TX-SRC-TWSE-4
+        for (let [ym, last, next] of [['2024-02', '2024-02-29', '2024-03-01'], ['2026-02', '2026-02-28', '2026-03-01'], ['2025-12', '2025-12-31', '2026-01-01']]) {
+            let atEnd = await listCalendar(`${ym}-01`, last, last)
+            let after = await listCalendar(`${ym}-01`, last, next)
+            assert.deepStrictEqual([atEnd.asked, atEnd.failed, after.asked, after.failed], [[ym], [], [ym], [`${ym} calendar-noTradingDay`]], ym)
+        }
     })
 
     it('H6 資料集之兩處登錄一致(src/datasets.mjs之報表與範圍 = 報表之DATASETS, 鉤子之datasets含之); 各報表之最早日同README之資料集表', function() {

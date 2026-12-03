@@ -1,4 +1,5 @@
 //csv, 期交所回應之判讀(內部使用; 移入自Gitea #269之原型src/csvTable.mjs並收嚴): 成功之回應為Big5(MS950)之CSV附件(CRLF、逗號分隔、不加引號), 錯誤與無資料為UTF-8之提示頁(HTML內含alert("訊息")), 兩者皆為HTTP 200(2026-12-02實測; 期貨行情641個月檔共184,430列與三大法人之回應皆無引號與內含逗號之欄)
+import isday from 'wsemi/src/isday.mjs'
 
 
 //decoder, big5解碼器(首次使用時建立; 執行環境之Node須含完整ICU, 官方發行版皆有)
@@ -112,15 +113,14 @@ let pctOrNull = (v) => {
     return rePct.test(s) ? safeNum(s.slice(0, -1)) : BAD
 }
 
-//dayOfSlash, 'YYYY/MM/DD'轉為'YYYY-MM-DD'(須為存在之日期), 否則null
+//dayOfSlash, 'YYYY/MM/DD'轉為'YYYY-MM-DD'(須為存在之日期, 由wsemi之isday判), 否則null
 let dayOfSlash = (v) => {
     let s = v.trim()
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(s)) {
         return null
     }
     let d = s.replace(/\//g, '-')
-    let t = new Date(`${d}T00:00:00Z`)
-    return Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== d ? null : d
+    return isday(d) ? d : null
 }
 
 //toSlash, 'YYYY-MM-DD'轉為來源之'YYYY/MM/DD'

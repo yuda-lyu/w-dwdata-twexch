@@ -4,16 +4,17 @@
 
 ## 版本與依賴
 
-- 套件庫上最新為 1.0.1(`package.json` 亦為 1.0.1).1.0.1 之後之改動(改用 w-dwdata-source 1.0.2,見下)未發布.
-- 執行期相依:wsemi ^1.9.94(實裝 1.9.94)、w-dwdata-source ^1.0.2(實裝 1.0.2;家族共用底層).**Level 5**.
-- dist 只 `require` `fs`、`path`、`zlib`、`crypto`;已以 1.0.2 重建.
+- 套件庫上最新為 1.0.3(`package.json` 亦為 1.0.3).1.0.3 之後之改動(日期運算改用 wsemi,第 846 項)未發布.
+- 執行期相依:wsemi ^1.9.97(實裝 1.9.97)、w-dwdata-source ^1.0.3(實裝 1.0.3;家族共用底層).**Level 5**.不直接引用 dayjs、不宣告之(由 wsemi 提供).
+- dist 之外部相依只 `fs`、`path`、`zlib`、`crypto`(另有 lodash-es 於 `try` 內惰性取內建 `util`,隨 wsemi `getTimeBetween` 帶入);已以本輪原始碼重建.
 
-## 功能現況(2026-12-03;改用 w-dwdata-source 1.0.2)
+## 功能現況(2026-12-03;日期運算改用 wsemi)
 
 | 功能 | 狀態 | 規則 | 測試 |
 |---|---|---|---|
 | 請求、單位迴圈、單位檔、依鍵提交、同步、選項之讀取 | 由 w-dwdata-source 提供(第一輪之 `src/core/` 已刪除) | TX-DEP-1、TX-API-2 | 底層自帶;本套件之 `api-twse`、`api-taifex` 驗接線 |
-| 證交所 `instStock`、`instMarket`、`marginStock`、`marginMarket` 之鉤子與交易日曆(FMTQIK,跨呼叫快取由來源自理、同一呼叫內跨報表共用;失敗路徑 A19、A20) | 已做 | TX-SRC-TWSE-1~6 | `unit-twseReports`、`unit-twseAdapters`(H1~H6)、`api-twse`(A1~A22) |
+| 日期與曆法運算(月份序列、月末日、可查窗之加減年、回應日期之存在性)改用 wsemi;`src/days.mjs` 只留字串運算 | 已做(未發布) | TX-DAY-1 | `unit-taifexAdapters`(K7~K9)、`unit-taifexParse`(T10、T11)、`unit-twseAdapters`(H5、H7) |
+| 證交所 `instStock`、`instMarket`、`marginStock`、`marginMarket` 之鉤子與交易日曆(FMTQIK,跨呼叫快取由來源自理、同一呼叫內跨報表共用;失敗路徑 A19、A20) | 已做 | TX-SRC-TWSE-1~6 | `unit-twseReports`、`unit-twseAdapters`(H1~H7)、`api-twse`(A1~A22) |
 | 期交所 `futures`(期貨每日交易行情,代號 × 月)、`instFutures`(三大法人-區分各期貨契約,代號或 ALL × 月,可查窗 3 年)之鉤子;開放中依取得時刻(月中取得者月後重取);tx820 G1~G3、G13 於期交所資料集之證明 | 已做(Gitea #269 併入;原型之解析移入並收嚴) | TX-SRC-TAIFEX-1~5 | `unit-taifexParse`(T1~T10)、`unit-taifexAdapters`(K1~K6)、`api-taifex`(F1~F15) |
 | 主力月份連續日線 `aggregateFutures`(純函數) | 已做 | TX-SRC-TAIFEX-6 | `unit-taifexAggregate`(G1~G6)、F11 |
 | 介面(四函數加 `aggregateFutures`)、資料集之指定(期交所須帶代號)、`readData` 回 `{ rows, missingDays }`、選項之接線(含 `opt.proxy` 拒收、`opt.endpoint.taifex`) | 已做 | TX-API-1~3 | `api-entrances`、`api-twse`、`api-taifex` |
@@ -30,7 +31,7 @@
 | K4 網址 | `unit-opts`〈toEndpoint〉 |
 | K5 單位檔 | `unit-unitStore`(8 案) |
 | K6 同步 | `unit-sync`(6 案) |
-| K7 日期輔助 | `unit-adapter`〈fixedOffsetClock〉;`monthsOf`、`lastDayOf` 留本套件(`unit-twseAdapters` H5) |
+| K7 日期輔助 | `unit-adapter`〈fixedOffsetClock〉;月份序列與月末日之呼叫點在本套件(改用 wsemi;`unit-twseAdapters` H5、H7,`unit-taifexAdapters` K7~K9) |
 | B1 停抓限同主機 | `api-units`〈限流只停同鍵〉 |
 | B2 連線失敗依主機計數 | `api-units`〈同鍵連續netFailTimes次連線失敗即停該鍵〉 |
 | B3 空回應五類 | `api-units`〈G2〉;`api-request` 之分類 |
@@ -49,6 +50,7 @@
 
 ## 最近一次驗證
 
+- 2026-12-03(日期運算改用 wsemi,第 846 項;含外審 6 條之處置):改前 84 passing;改後 `npm test` 89 passing(證交所與介面 48、期交所 41;全套連跑 5 次);另一種配置(`npm pack` 安裝之目錄,wsemi 1.9.97、w-dwdata-source 1.0.4)89 passing;最終版測試對改前原始碼紅 4 案(K7、K8、K9、H5,皆為所記之邊界差異);變異 28 項殺 27、1 項等價;新舊曆法函數對拍只差年份 0000~0099、超界與無效輸入;改前 dist、改後 dist、改後原始碼對本機假來源之請求序列與結果一致;eslint 0 錯.連網核對腳本改用 wsemi 後未實跑(不得對外部來源發請求).
 - 2026-12-03(改用 w-dwdata-source 1.0.2;含獨立外審 9 條之處置):`npm test` 84 passing(證交所與介面 47、期交所 37;全套連跑 5 次、計時相關三檔連跑 10 次無偶發);另一種配置(`npm pack` 安裝之目錄)84 passing;新增改動之變異 16 項全殺;乾淨目錄以 ESM 與 dist 驗五個鍵與交易日曆共用、期交所開放判斷皆同;eslint 0 錯;使用端資訊守門 CLEAN.
 - 同日之前一輪(第 2 輪之 b;含獨立複審 8 條之處置):79 passing;期交所之變異 42 項全殺;另一種配置(`npm pack` 安裝之目錄)79 passing;乾淨目錄以 dist 驗五個鍵與兩所之存讀往返 10/10;連網核對 28/28(證交所 10、期交所 10 個請求,無 520).
 - 同日第 2 輪之 a:證交所接線之變異 49 項全殺.

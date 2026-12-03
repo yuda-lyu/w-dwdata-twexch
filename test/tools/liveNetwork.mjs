@@ -1,10 +1,13 @@
 import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
+import addYear from 'wsemi/src/addYear.mjs'
+import addMonth from 'wsemi/src/addMonth.mjs'
+import getMonthLastDay from 'wsemi/src/getMonthLastDay.mjs'
 import WDwdataTwexch from '../../src/WDwdataTwexch.mjs'
 import { decodeBody, parseResponse } from '../../src/sources/twse/reports.mjs'
 import { CLOCK } from '../../src/sources/taifex/adapters.mjs'
-import { addYears, addMonths, monthOf } from '../../src/days.mjs'
+import { monthOf } from '../../src/days.mjs'
 
 
 //liveNetwork, 連網核對(手動; 不入npm test): 對證交所與期交所實際請求, 核對欄組與鍵之對應、恆等式、存讀往返、原樣保存、期交所之最早日、可查窗與主力月份日線
@@ -110,9 +113,9 @@ let twse = async () => {
 let taifex = async () => {
     cur = 'taifex'
     let today = CLOCK.dayOf(Date.now())
-    let pm = addMonths(monthOf(today), -1)
+    let pm = addMonth(monthOf(today), -1)
     let pmStart = `${pm}-01`
-    let pmEnd = `${pm}-${String(new Date(Date.UTC(Number(pm.slice(0, 4)), Number(pm.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`
+    let pmEnd = getMonthLastDay(pm)
     let TX = { dataset: 'futures', code: 'TX' }
 
     //L1 TX上月(1個請求): 各列之形狀、時段、盤後之未沖銷契約數為null、同日之單一月份依月份遞增(主力月份之平手規則與使用端既有之彙整一致之前提)、主力月份日線之日數
@@ -158,9 +161,9 @@ let taifex = async () => {
     check('L6-TXF', ok6 && r6.length === days.length * 3 && r6.every((r) => r.product === '臺股期貨' && r.tradeNet === r.tradeLong - r.tradeShort && r.oiNet === r.oiLong - r.oiShort), `rows[${ok6 ? r6.length : r6}] days[${days.length}]`)
 
     //L7 可查窗之首月(1個請求): 窗前之月不送出(unavailable), 窗之首月自窗之起日請求而得資料
-    let w = addYears(today, -3)
-    let s7 = await wd.saveData('liveI', { dataset: 'instFutures', code: 'TXF' }, opt({ dayStart: `${addMonths(monthOf(w), -1)}-01`, dayEnd: `${monthOf(w)}-28` }))
-    check('L7-window', s7.failed.length === 0 && s7.unavailable.length === 1 && s7.unavailable[0].unit === addMonths(monthOf(w), -1) && (s7.nSaved === 1 || s7.nMarked === 1), JSON.stringify({ window: w, unavailable: s7.unavailable, nSaved: s7.nSaved, nMarked: s7.nMarked, failed: s7.failed }))
+    let w = addYear(today, -3)
+    let s7 = await wd.saveData('liveI', { dataset: 'instFutures', code: 'TXF' }, opt({ dayStart: `${addMonth(monthOf(w), -1)}-01`, dayEnd: `${monthOf(w)}-28` }))
+    check('L7-window', s7.failed.length === 0 && s7.unavailable.length === 1 && s7.unavailable[0].unit === addMonth(monthOf(w), -1) && (s7.nSaved === 1 || s7.nMarked === 1), JSON.stringify({ window: w, unavailable: s7.unavailable, nSaved: s7.nSaved, nMarked: s7.nMarked, failed: s7.failed }))
 
     //L8 三大法人ALL上月(1個請求): 多種商品
     let r8 = await wd.downloadData({ dataset: 'instFutures', code: 'ALL' }, pmEnd.slice(0, 8) + '01', pmEnd, opt())
