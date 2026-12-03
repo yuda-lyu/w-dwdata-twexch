@@ -1,12 +1,12 @@
 {
   "name": "w-dwdata-twexch",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "main": "dist/w-dwdata-twexch.umd.js",
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "w-dwdata-source": "^1.0.2",
+    "w-dwdata-source": "^1.0.3",
     "wsemi": "^1.9.95"
   },
   "devDependencies": {
