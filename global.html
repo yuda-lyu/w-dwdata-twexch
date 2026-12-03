@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTwexch">WDwdataTwexch</a></li><li><a href="global.html#adapterOf">adapterOf</a></li><li><a href="global.html#aggregateFutures">aggregateFutures</a></li><li><a href="global.html#checkSymbol">checkSymbol</a></li><li><a href="global.html#classifyBody">classifyBody</a></li><li><a href="global.html#classifyStat">classifyStat</a></li><li><a href="global.html#classifyTwseBody">classifyTwseBody</a></li><li><a href="global.html#decodeBody">decodeBody</a></li><li><a href="global.html#downloadData">downloadData</a></li><li><a href="global.html#getTradingDays">getTradingDays</a></li><li><a href="global.html#groupByReport">groupByReport</a></li><li><a href="global.html#keysOfIds">keysOfIds</a></li><li><a href="global.html#makeAdapter">makeAdapter</a></li><li><a href="global.html#makeReport">makeReport</a></li><li><a href="global.html#parseBFI82U">parseBFI82U</a></li><li><a href="global.html#parseFMTQIK">parseFMTQIK</a></li><li><a href="global.html#parseFutures">parseFutures</a></li><li><a href="global.html#parseInstitutional">parseInstitutional</a></li><li><a href="global.html#parseMI_MARGN">parseMI_MARGN</a></li><li><a href="global.html#parseResponse">parseResponse</a></li><li><a href="global.html#parseT86">parseT86</a></li><li><a href="global.html#parseTarget">parseTarget</a></li><li><a href="global.html#parseTargets">parseTargets</a></li><li><a href="global.html#readData">readData</a></li><li><a href="global.html#readSave">readSave</a></li><li><a href="global.html#readTable">readTable</a></li><li><a href="global.html#saveData">saveData</a></li><li><a href="global.html#saveWithSettings">saveWithSettings</a></li><li><a href="global.html#syncData">syncData</a></li><li><a href="global.html#toNum">toNum</a></li><li><a href="global.html#urlOf">urlOf</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTwexch">WDwdataTwexch</a></li><li><a href="global.html#adapterOf">adapterOf</a></li><li><a href="global.html#aggregateFutures">aggregateFutures</a></li><li><a href="global.html#checkSymbol">checkSymbol</a></li><li><a href="global.html#classifyBody">classifyBody</a></li><li><a href="global.html#classifyStat">classifyStat</a></li><li><a href="global.html#classifyTwseBody">classifyTwseBody</a></li><li><a href="global.html#decodeBody">decodeBody</a></li><li><a href="global.html#downloadData">downloadData</a></li><li><a href="global.html#getTradingDays">getTradingDays</a></li><li><a href="global.html#groupByReport">groupByReport</a></li><li><a href="global.html#keysOfIds">keysOfIds</a></li><li><a href="global.html#makeAdapter">makeAdapter</a></li><li><a href="global.html#makeReport">makeReport</a></li><li><a href="global.html#parseBFI82U">parseBFI82U</a></li><li><a href="global.html#parseFMTQIK">parseFMTQIK</a></li><li><a href="global.html#parseFutures">parseFutures</a></li><li><a href="global.html#parseInstitutional">parseInstitutional</a></li><li><a href="global.html#parseMI_MARGN">parseMI_MARGN</a></li><li><a href="global.html#parseResponse">parseResponse</a></li><li><a href="global.html#parseT86">parseT86</a></li><li><a href="global.html#parseTarget">parseTarget</a></li><li><a href="global.html#parseTargets">parseTargets</a></li><li><a href="global.html#readData">readData</a></li><li><a href="global.html#readSave">readSave</a></li><li><a href="global.html#readTable">readTable</a></li><li><a href="global.html#readTradingDays">readTradingDays</a></li><li><a href="global.html#saveData">saveData</a></li><li><a href="global.html#saveWithSettings">saveWithSettings</a></li><li><a href="global.html#syncData">syncData</a></li><li><a href="global.html#toNum">toNum</a></li><li><a href="global.html#urlOf">urlOf</a></li></ul>
     
 </nav>
 
@@ -265,7 +265,7 @@ console.log(r.rows[0], r.missingDays)</code></pre>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="sources_taifex_adapters.mjs.html">sources/taifex/adapters.mjs</a>, <a href="sources_taifex_adapters.mjs.html#line220">line 220</a>
+        <a href="sources_taifex_adapters.mjs.html">sources/taifex/adapters.mjs</a>, <a href="sources_taifex_adapters.mjs.html#line227">line 227</a>
     </li></ul></dd>
     
 
@@ -1525,7 +1525,7 @@ console.log(bars[0])
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>下載指定資料集於期間(含兩端，台北之日期)內各交易日之資料(不存檔)。證交所之資料集：公開報表(只含上市；網頁資料介面，無服務保證)，只送出日期，不需金鑰；交易日取自證交所之每月市場成交資訊(每月一個請求)，再逐交易日請求一次報表(長歷史請用saveData)；只請求已過公布寬限之日(opt.timeGrace，預設次日起)。期交所之資料集({ dataset: 'futures'或'instFutures', code })：每月一個POST請求(範圍為該月夾在代號之首日或三大法人之可查窗(今日前推3年)與今日之間；不送出起日晚於迄日或在未來之請求)，回應為Big5之CSV，含今日已公布之列(不用opt.timeGrace)；三大法人在可查窗外之月不請求、無列。
-回傳：成功時為各列之陣列(依日期遞增；個股之資料集每日每檔一列，全市場之資料集每日一列；各列之time為'YYYY-MM-DDT00:00:00')；任一單位失敗(重試後仍失敗、回應格式未知、被來源拒絕、交易日曆失敗)時為undefined；經請求而失敗者以console.log印出報表、單位與分類(交易日曆之請求之單位印為list)，未經請求之失敗(如已過完之月之交易日曆無資料或無交易日、限流後未送出之請求)不印出；必須參數或嚴格鍵無效時reject(先於任何連網，訊息不帶輸入值)。來源回無資料之日不產生列。</p></li></ul></dd>
+回傳：成功時為各列之陣列(依日期遞增；個股之資料集每日每檔一列，全市場之資料集每日一列；各列之time為'YYYY-MM-DDT00:00:00')；任一單位失敗(重試後仍失敗、回應格式未知、被來源拒絕、交易日曆失敗)時為undefined；經請求而失敗者以console.log印出報表、單位與分類(交易日曆之請求之單位印為list，另以req[YYYY-MM]標示月份)，未經請求之失敗(如已過完之月之交易日曆無資料或無交易日、限流後未送出之請求)不印出；必須參數或嚴格鍵無效時reject(先於任何連網，訊息不帶輸入值)。來源回無資料之日不產生列。</p></li></ul></dd>
     
 
     
@@ -2200,14 +2200,13 @@ console.log(bars[0])
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>取得某月之交易日(內部使用；供鉤子listUnits)：env.fdSource給定、整月已過(月末早於台北之今日；今日為月末者不算)且其月份不在env.forceDays者先讀快取，合格即用；否則經env.fetch(底層之節制、重試與停抓)請求FMTQIK。
-請求成功：整月已過且有交易日者原樣寫入快取(寫檔失敗只印出報表、月份與錯誤碼，不影響本次)。來源回無資料：整月已過者為失敗(不當作該月無交易日)，當月者為無交易日([])。整月已過而回0個交易日亦為失敗。失敗之kind冠'calendar-'(如'calendar-noData'、'calendar-httpError')，以與日報之失敗區分。</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>取得某月之交易日(內部使用；供鉤子listUnits)：同一次呼叫(saveData、downloadData、syncData之一輪)、同一台北日內，同一月只讀一次(env.shared為同來源之各報表共用)，其後之報表沿用同一結果——失敗亦同(各報表之failed帶同一request)。各報表依列單位當時之台北日判寬限，呼叫中途跨日者重讀(剛公布之日不漏列)。內容同readTradingDays。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="sources_twse_calendar.mjs.html">sources/twse/calendar.mjs</a>, <a href="sources_twse_calendar.mjs.html#line29">line 29</a>
+        <a href="sources_twse_calendar.mjs.html">sources/twse/calendar.mjs</a>, <a href="sources_twse_calendar.mjs.html#line81">line 81</a>
     </li></ul></dd>
     
 
@@ -2296,7 +2295,7 @@ console.log(bars[0])
 
             
 
-            <td class="description last"><p>底層之環境(fetch、today、fdSource、endpoint、forceDays)</p></td>
+            <td class="description last"><p>底層之環境(fetch、today、fdSource、endpoint、forceDays、shared)</p></td>
         </tr>
 
     
@@ -2346,7 +2345,7 @@ console.log(bars[0])
 
         
 <div class="param-desc">
-    <p>resolve回傳 { ok: true, days } 或 { ok: false, failed: { unit, kind, httpStatus, attempts } }</p>
+    <p>resolve回傳readTradingDays之回傳</p>
 </div>
 
 
@@ -2705,7 +2704,7 @@ console.log(bars[0])
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="sources_taifex_adapters.mjs.html">sources/taifex/adapters.mjs</a>, <a href="sources_taifex_adapters.mjs.html#line103">line 103</a>
+        <a href="sources_taifex_adapters.mjs.html">sources/taifex/adapters.mjs</a>, <a href="sources_taifex_adapters.mjs.html#line110">line 110</a>
     </li></ul></dd>
     
 
@@ -4934,7 +4933,7 @@ console.log(bars[0])
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>讀取saveData已存之資料(不連網；非同步逐檔讀取；經w-dwdata-source之runRead)：個股之資料集回傳指定代號之各日之列(依日期遞增；某日該代號不在來源之表內者無該日之列)，全市場之資料集回傳各日之列。各列之time為'YYYY-MM-DDT00:00:00'(台北之日期；與w-dwdata-twstock日線之time同格式，可依time對齊)。
-missingDays為範圍內已存為無資料記號之日，以及已存而該資料集無列之日(未存之日不列；補抓見saveData)。尚未存檔(資料夾不存在)者回傳空結果；讀到不合之檔(非saveData所寫、損壞或格式未知)即reject 'invalid data file: ...'(訊息含報表與日期；以saveData重抓即修復)。</p></li></ul></dd>
+missingDays為範圍內已存為無資料記號之日，以及已存而該資料集無列之日(未存之日不列；補抓見saveData)。尚未存檔(資料夾不存在)者回傳空結果；讀到不合之檔(非saveData所寫、損壞、只有本體而缺表頭、或格式未知)即reject 'invalid data file: ...'(訊息含報表與日期；以saveData重抓即修復，來源無資料可寫時saveData記unrepaired，確認可棄後刪該單位之兩檔)。</p></li></ul></dd>
     
 
     
@@ -5801,6 +5800,189 @@ missingDays為範圍內已存為無資料記號之日，以及已存而該資料
 
     
 
+    <h4 class="name" id="readTradingDays"><span class="type-signature type-signature-async">(async) </span>readTradingDays<span class="signature">(env, ym)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>讀取某月之交易日(內部使用；供getTradingDays)：env.fdSource給定、整月已過(月末早於台北之今日；今日為月末者不算)且其月份不在env.forceDays者先讀快取，合格即用；否則經env.fetch(底層之節制、重試與停抓；請求標籤為月份)請求FMTQIK。
+請求成功：整月已過且有交易日者原樣寫入快取(寫檔失敗只印出報表、月份與錯誤碼，不影響本次)。來源回無資料：整月已過者為失敗(不當作該月無交易日)，當月者為無交易日([])。整月已過而回0個交易日亦為失敗。失敗之kind冠'calendar-'(如'calendar-noData'、'calendar-httpError')，以與日報之失敗區分；失敗帶該請求之request。</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="sources_twse_calendar.mjs.html">sources/twse/calendar.mjs</a>, <a href="sources_twse_calendar.mjs.html#line29">line 29</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>env</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>底層之環境(fetch、today、fdSource、endpoint、forceDays)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>ym</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>月份'YYYY-MM'</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>resolve回傳 { ok: true, days } 或 { ok: false, failed: { unit, kind, httpStatus, attempts, request } }</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="saveData"><span class="type-signature type-signature-async">(async) </span>saveData<span class="signature">(name, dataset, opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
@@ -5811,9 +5993,9 @@ missingDays為範圍內已存為無資料記號之日，以及已存而該資料
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>補抓指定資料集所用之報表自起日至今(或opt.dayEnd)之各交易日並逐日存檔(經w-dwdata-source之runSave)：&lt;opt.fdData&gt;/<name>/twse/&lt;報表&gt;/<YYYY>/<YYYY-MM-DD>.body.gz(來源回應之原樣位元組以gzip壓縮)與同名之.head.json(表頭：來源、報表、日期、狀態、本體之編碼、端點、取得時刻、本體之位元組數與SHA-256)；交易日曆(已過完之月)以回應之原樣快取於&lt;…&gt;/twse/FMTQIK/<YYYY>/<YYYY-MM>.json。marginStock與marginMarket共用MI_MARGN之檔(以陣列同時給定時只請求一次)。
-期交所之資料集每代號每月一檔：&lt;opt.fdData&gt;/<name>/taifex/&lt;futures或instFutures&gt;/&lt;代號&gt;/<YYYY>/<YYYY-MM>.body.gz(回應原樣：Big5之CSV，或無資料記號之提示頁)與.head.json；當月與前一月每次重取(月底之資料可能於次月才取得)，更早之月存妥後略過；已結束之月之空回應寫無資料記號(state為'unconfirmed'，記入missing)，當月者不寫(計入nPending)；三大法人在可查窗(今日前推3年)外之月不請求、記入unavailable；不送出起日晚於迄日或在未來之請求(來源回HTTP 520)。
-已存且正文合格(表頭之雜湊、端點與正文之格式、日期、欄組皆驗)之日不重抓；壞檔、寫到一半之檔、端點不同之檔重抓。單日失敗(含格式未知)記入failed、續抓他日，下次呼叫自然補抓；限流或封鎖(含疑似封鎖頁)與連續opt.netFailTimes次連線失敗只停同一主機之後續請求(記為notRequested)。
+    <dd class="tag-description"><ul class="dummy"><li><p>補抓指定資料集所用之報表自起日至今(或opt.dayEnd)之各交易日並逐日存檔(經w-dwdata-source之runSave)：&lt;opt.fdData&gt;/<name>/twse/&lt;報表&gt;/<YYYY>/<YYYY-MM-DD>.body.gz(來源回應之原樣位元組以gzip壓縮)與同名之.head.json(表頭：來源、報表、日期、狀態、本體之編碼、端點、取得時刻、本體之位元組數與SHA-256)；交易日曆(已過完之月)以回應之原樣快取於&lt;…&gt;/twse/FMTQIK/<YYYY>/<YYYY-MM>.json，同一次呼叫、同一台北日之各報表共用同一月之交易日曆(只請求一次)。marginStock與marginMarket共用MI_MARGN之檔(以陣列同時給定時只請求一次)。
+期交所之資料集每代號每月一檔：&lt;opt.fdData&gt;/<name>/taifex/&lt;futures或instFutures&gt;/&lt;代號&gt;/<YYYY>/<YYYY-MM>.body.gz(回應原樣：Big5之CSV，或無資料記號之提示頁)與.head.json；取得於該月結束(台北)之前之月(開放中)下次重取並依鍵提交(月後重取而位元組相同只更新表頭)，存有月結束後取得之檔後即略過；重取少列者不覆蓋(shrunk)，開放中之月維持開放(每次呼叫重取至來源涵蓋或刪除該月之兩檔)，以refetch重取之已結束月不受此限；寫於月後之無資料記號不自動重驗(recheckMissing)；已結束之月之空回應寫無資料記號(state為'unconfirmed'，記入missing)，當月者不寫(計入nPending)；三大法人在可查窗(今日前推3年)外之月不請求、記入unavailable；不送出起日晚於迄日或在未來之請求(來源回HTTP 520)。
+已存且正文合格(表頭之雜湊、端點與正文之格式、日期、欄組皆驗)之日不重抓；壞檔、寫到一半之檔、端點不同之檔重抓。已存之檔不合格而來源本次無資料可寫者保留原檔、記入failed(kind為'unrepaired')。單日失敗(含格式未知)記入failed、續抓他日，下次呼叫自然補抓；限流或封鎖(含疑似封鎖頁)與連續opt.netFailTimes次連線失敗只停同一主機之後續請求(記為notRequested)。
 只請求已過公布寬限之日(opt.timeGrace)；交易日而已過寬限仍無資料者寫無資料記號(state為'unconfirmed')、記入missing，之後不自動重抓(opt.recheckMissing為true時重驗)。依鍵提交:新回應之代號(或列名)未涵蓋既有檔之代號者不覆蓋、記入shrunk;新舊本體相同者不寫(nUnchanged)。
 必須參數或嚴格鍵無效即reject(先於任何連網、建夾、寫檔，訊息不帶輸入值)；寫檔失敗記入failed(kind為'saveError'，console只印報表、日期與錯誤碼)。</p></li></ul></dd>
     
@@ -6341,7 +6523,7 @@ missingDays為範圍內已存為無資料記號之日，以及已存而該資料
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳w-dwdata-source之結果物件 { status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable }：status為'failed'(有失敗之單位)、'anomaly'(無失敗而有shrunk)、'saved'(本次有寫檔)或'upToDate'；fd為<fdData>/<name>之絕對路徑與haltedKeys(主機)為結構欄位，勿整份印入紀錄；failed為 <a href="%E4%BA%A4%E6%98%93%E6%97%A5%E6%9B%86%E4%B9%8B%E6%9C%88%E4%B9%8B%E5%A4%B1%E6%95%97%E4%B9%8Bunit%E7%82%BA'YYYY-MM'%EF%BC%8Ckind%E5%86%A0'calendar-'">{ source, report, unit, kind, httpStatus, attempts }</a>；missing為 [{ dataset, unit }]；shrunk為 <a href="%E9%8D%B5%E6%95%B8">{ source, report, unit, nOld, nNew, nLost }</a>；unavailable為超出可查窗之單位</p>
+    <p>回傳Promise，resolve回傳w-dwdata-source之結果物件 { status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable }：status為'failed'(有失敗之單位)、'anomaly'(無失敗而有shrunk)、'saved'(本次有寫檔)或'upToDate'；fd為<fdData>/<name>之絕對路徑與haltedKeys(主機)為結構欄位，勿整份印入紀錄；failed為 <a href="request%E7%82%BA%E8%A9%B2%E5%A4%B1%E6%95%97%E6%89%80%E5%B1%AC%E8%AB%8B%E6%B1%82%E4%B9%8B%E5%91%BC%E5%8F%AB%E5%BA%8F%E8%99%9F%EF%BC%8C%E4%B8%80%E5%80%8B%E8%AB%8B%E6%B1%82%E4%BE%9B%E5%A4%9A%E5%80%8B%E5%A0%B1%E8%A1%A8%E6%88%96%E5%96%AE%E4%BD%8D%E8%80%85%E5%90%8C%E8%99%9F%EF%BC%8C%E5%81%9C%E6%8A%93%E8%80%8C%E6%9C%AA%E9%80%81%E5%87%BA%E8%80%85%E4%BA%A6%E6%9C%89%E5%BA%8F%E8%99%9F%EF%BC%8C%E9%9D%9E%E8%AB%8B%E6%B1%82%E6%9C%AC%E8%BA%AB%E7%B5%90%E6%9E%9C%E4%B9%8B%E5%A4%B1%E6%95%97%E5%A6%82unrepaired%E3%80%81saveError%E7%82%BAnull%EF%BC%9B%E4%BA%A4%E6%98%93%E6%97%A5%E6%9B%86%E4%B9%8B%E6%9C%88%E4%B9%8B%E5%A4%B1%E6%95%97%E4%B9%8Bunit%E7%82%BA'YYYY-MM'%EF%BC%8Ckind%E5%86%A0'calendar-'">{ source, report, unit, kind, httpStatus, attempts, request }</a>；missing為 [{ dataset, unit }]；shrunk為 <a href="%E9%8D%B5%E6%95%B8">{ source, report, unit, nOld, nNew, nLost }</a>；unavailable為超出可查窗之單位</p>
 </div>
 
 
@@ -7373,7 +7555,7 @@ missingDays為範圍內已存為無資料記號之日，以及已存而該資料
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 02:13:15 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 11:49:28 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
