@@ -1,16 +1,16 @@
 {
   "name": "w-dwdata-twexch",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "main": "dist/w-dwdata-twexch.umd.js",
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "w-dwdata-source": "^1.0.6",
-    "wsemi": "^1.9.103"
+    "w-dwdata-source": "^1.0.7",
+    "wsemi": "^1.9.104"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.34"
+    "w-package-tools": "^1.1.35"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
