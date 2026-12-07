@@ -8,8 +8,25 @@ A download, storage and resume tool for daily public reports of Taiwan's exchang
 [![npm download](https://img.shields.io/npm/dm/w-dwdata-twexch.svg)](https://npmjs.org/package/w-dwdata-twexch) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-dwdata-twexch.svg)](https://www.jsdelivr.com/package/npm/w-dwdata-twexch)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-twexch/global.html).
+## 定位
+臺灣證交所籌碼與期交所期貨日報之下載、落檔、續抓與讀取工具
+
+## 何時用 / 不適用
+- 適用:取得證交所上市之三大法人買賣超與融資融券(個股與全市場).
+- 適用:取得期交所之期貨每日交易行情與三大法人期貨部位,並把行情彙整成主力月份之連續日線.
+- 適用:長期補抓落檔(已存妥者不重抓),之後不連網讀取.
+- 不適用:股價日線與還原價請用 `w-dwdata-twstock`.
+- 不適用:證交所之資料只含上市,上櫃之單日資料請用 `w-dwdata-hub`;期交所之選擇權、大額交易人等其他報表不支援.
+- 不適用:美國 CFTC 之持倉報告(COT)請用 `w-dwdata-cftc`.
+
+## API 一覽
+<!-- wpt:api:start files=WDwdataTwexch.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WDwdataTwexch |  | 建立臺灣各交易所公開日報之下載、存檔(續抓)、同步與讀取之函數。 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -46,6 +63,63 @@ async function test() {
 
 }
 test()
+```
+
+## 用法
+
+下例以本機假伺服器代替證交所,離線可執行(會寫入 `./data/twse/`);實際使用時不給 `endpoint`,即向來源請求(需連網).
+
+```alias
+import http from 'http'
+import WDwdataTwexch from 'w-dwdata-twexch/src/WDwdataTwexch.mjs'
+
+let wd = WDwdataTwexch()
+
+//本機假伺服器: 交易日曆(2010年6月之兩個交易日)與三大法人買賣金額統計表(合成之金額)
+let server = http.createServer((req, res) => {
+    let u = new URL(req.url, 'http://127.0.0.1')
+    let body = u.pathname.endsWith('FMTQIK') ?
+        { stat: 'OK', date: u.searchParams.get('date'), fields: ['日期'], data: [['99/06/01'], ['99/06/02']] } :
+        {
+            stat: 'OK',
+            date: u.searchParams.get('dayDate'),
+            fields: ['單位名稱', '買進金額', '賣出金額', '買賣差額'],
+            data: ['自營商', '投信', '外資及陸資', '合計'].map((n) => [n, '1,500', '1,000', '500']),
+        }
+    res.end(JSON.stringify(body))
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+let opt = {
+    endpoint: { twse: `http://127.0.0.1:${server.address().port}/rwd/zh/` },
+    timeRequestGap: 0,
+    fdData: './data',
+    dayStart: '2010-06-01',
+    dayEnd: '2010-06-02',
+}
+
+//補抓並逐日存檔; 再呼叫一次時, 已存之日不重抓
+let r1 = await wd.saveData('twse', 'instMarket', opt)
+console.log(r1.status, r1.nSaved, r1.nSkipped)
+// => saved 2 0
+let r2 = await wd.saveData('twse', 'instMarket', opt)
+console.log(r2.status, r2.nSaved, r2.nSkipped)
+// => upToDate 0 2
+
+//讀取已存之資料(不連網; 全市場之資料集之 symbol 給 null)
+let r = await wd.readData('twse', 'instMarket', null, { fdData: './data' })
+console.log(r.rows.length, r.rows[0].time, r.rows[0].totalNet, r.missingDays)
+// => 2 2010-06-01T00:00:00 500 []
+
+server.close()
+
+//期貨行情彙整為主力月份(成交量最大)之日線(純函數)
+let row = { time: '2026-07-01T00:00:00', code: 'TX', session: 'regular', open: 100, high: 110, low: 90, close: 105 }
+let bars = wd.aggregateFutures([
+    { ...row, month: '202607', volume: 30, openInterest: 50 },
+    { ...row, month: '202608', volume: 10, openInterest: 20, close: 108 },
+])
+console.log(bars[0].month, bars[0].close, bars[0].volume, bars[0].openInterest)
+// => 202607 105 40 70
 ```
 
 ## API
@@ -174,3 +248,6 @@ Error messages follow `invalid <name>: must be <kind>` and never include the giv
 ```alias
 node test/tools/liveNetwork.mjs --out <folder> [--part twse|taifex]
 ```
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-twexch/global.html).

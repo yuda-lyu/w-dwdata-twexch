@@ -1,16 +1,17 @@
 {
   "name": "w-dwdata-twexch",
-  "version": "1.0.7",
+  "version": "1.0.8",
+  "description": "臺灣證交所籌碼與期交所期貨日報之下載、落檔、續抓與讀取工具",
   "main": "dist/w-dwdata-twexch.umd.js",
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "w-dwdata-source": "^1.0.8",
-    "wsemi": "^1.9.106"
+    "w-dwdata-source": "^1.0.9",
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -28,7 +29,17 @@
     "twse",
     "taiwan",
     "exchange",
-    "nodejs"
+    "nodejs",
+    "taifex",
+    "futures",
+    "margin trading",
+    "institutional investors",
+    "證交所",
+    "期交所",
+    "三大法人",
+    "融資融券",
+    "期貨",
+    "籌碼"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
