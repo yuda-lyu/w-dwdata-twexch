@@ -1,14 +1,14 @@
 {
   "name": "w-dwdata-twexch",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "臺灣證交所籌碼與期交所期貨日報之下載、落檔、續抓與讀取工具",
   "main": "dist/w-dwdata-twexch.umd.js",
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "w-dwdata-source": "^1.0.13",
-    "wsemi": "^1.9.111"
+    "w-dwdata-source": "^1.0.14",
+    "wsemi": "^1.9.112"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.40"
