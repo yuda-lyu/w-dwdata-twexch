@@ -11,10 +11,16 @@ let isPos = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0
 let isRow = (r) => r !== null && typeof r === 'object' && typeof r.time === 'string' && typeof r.code === 'string' && typeof r.month === 'string' && typeof r.session === 'string'
 
 
+//volOf, 一列之成交量(null等不大於0者皆以0計; 與合計之計法一致, 使null與0之先後不隨列序改變)
+let volOf = (r) => (isPos(r.volume) ? r.volume : 0)
+
+
 //better, a是否優於b為主力月份: 成交量大者; 相同者取到期較早之月份; 再相同(來源之同月重複列)者依開高低收之數值較小者(與列序無關)
 let better = (a, b) => {
-    if (a.volume !== b.volume) {
-        return a.volume > b.volume
+    let va = volOf(a)
+    let vb = volOf(b)
+    if (va !== vb) {
+        return va > vb
     }
     if (a.month !== b.month) {
         return a.month < b.month
@@ -30,11 +36,11 @@ let better = (a, b) => {
 
 /**
  * 將期貨行情之各列彙整為主力月份之連續日線。
- * 取一般時段(session為'regular')、單一月份之列(排除週別與價差)，每日：開高低收取「主力月份」之值——成交量最大之月份(開高低收皆須大於0者才有資格；成交量相同者取到期較早之月份)，month為該月份；volume為該日全部單一月份之成交量合計，openInterest為全部單一月份之未沖銷契約數合計(null以0計)；成交量合計或未沖銷契約數合計不大於0之日略過。依日期遞增；結果與輸入之列序無關。注意「主力月份」為成交量最大之月份，不是到期最近之月份。
+ * 取一般時段(session為'regular')、單一月份之列(排除週別與價差)，每日：開高低收取「主力月份」之值——成交量最大之月份(開高低收皆須大於0者才有資格；成交量之null以0計，相同者取到期較早之月份)，month為該月份；volume為該日全部單一月份之成交量合計，openInterest為全部單一月份之未沖銷契約數合計(null以0計)；成交量合計或未沖銷契約數合計不大於0之日略過。依日期遞增；結果與輸入之列序無關。注意「主力月份」為成交量最大之月份，不是到期最近之月份。
  *
  * @function aggregateFutures
  * @param {Array} rows - downloadData或readData之期貨行情('futures')之各列(須皆為同一代號；空陣列回傳空陣列)
- * @returns {Array} 回傳日線之陣列，每筆為 { time, open, high, low, close, volume, openInterest, month }；rows不是各列之陣列、含不是各列之項目或含多個代號時拋錯(訊息不帶輸入值)
+ * @returns {Array} 回傳日線之陣列，每筆為 { time, open, high, low, close, volume, openInterest, month }；rows不是各列之陣列、含不是各列之項目(陣列之空洞亦是)或含多個代號時拋錯(訊息不帶輸入值)
  * @example
  *
  * import WDwdataTwexch from 'w-dwdata-twexch'
@@ -49,7 +55,7 @@ let better = (a, b) => {
 let aggregateFutures = (rows) => {
     let ok = false
     try {
-        ok = Array.isArray(rows) && rows.every(isRow)
+        ok = Array.isArray(rows) && rows.findIndex((r) => !isRow(r)) === -1 //findIndex走訪空洞(every略過之), 空洞不是列
     }
     catch (err) {
         ok = false
@@ -83,7 +89,7 @@ let aggregateFutures = (rows) => {
         if (best === null) {
             continue
         }
-        let volume = rs.reduce((s, r) => s + (isPos(r.volume) ? r.volume : 0), 0)
+        let volume = rs.reduce((s, r) => s + volOf(r), 0)
         let openInterest = rs.reduce((s, r) => s + (Number.isFinite(r.openInterest) ? r.openInterest : 0), 0)
         if (!(volume > 0) || !(openInterest > 0)) {
             continue

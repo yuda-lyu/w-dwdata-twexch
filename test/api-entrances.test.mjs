@@ -7,6 +7,7 @@ import { resetGates } from 'w-dwdata-source/test/tools/resetGates.mjs'
 import * as netGuard from 'w-dwdata-source/test/tools/netGuard.mjs'
 import runtime from '../src/runtime.mjs'
 import WDwdataTwexch from '../src/WDwdataTwexch.mjs'
+import { STAT_NODATA, t86Body } from './tools/fixtureTwse.mjs'
 import { createTwseServer } from './tools/fakeTwse.mjs'
 
 
@@ -271,7 +272,7 @@ describe('api-entrances', function() {
         let msgs = []
         let r = await wd.readData('e6-none', 'instStock', '2330', { fdData: '', debug: true, funLog: (m) => msgs.push(m) })
         assert.deepStrictEqual(r, { rows: [], missingDays: [] })
-        assert.deepStrictEqual(msgs, ['[w-dwdata-twexch readData] invalid opt.fdData: must be a non-empty string without NUL characters, using default \'./data\''])
+        assert.deepStrictEqual(msgs, ['[w-dwdata-twexch readData] invalid opt.fdData: must be a non-blank string without blank path segments or NUL characters, using default \'./data\''])
         assert.ok(!fs.existsSync(path.resolve('./data/e6-none')), '讀取不建夾')
         let e = await rejected(wd.readData('e6', 'instStock', '2330', { fdData: fdRoot, dayStart: '2026-11-27', dayEnd: '2026-11-26' }))
         assert.ok(e.message === 'invalid opt.dayEnd: must be a date string YYYY-MM-DD not earlier than opt.dayStart')
@@ -279,6 +280,145 @@ describe('api-entrances', function() {
         assert.ok(e2.message === 'invalid opt.dayEnd: must be a date string YYYY-MM-DD')
         let e3 = await rejected(wd.readData('e6', 'instStock', '2330', { fdData: fdRoot, dayStart: '2026-02-30' }))
         assert.ok(e3.message === 'invalid opt.dayStart: must be a date string YYYY-MM-DD')
+    })
+
+    it('E7 代號之結尾帶換行(CR、LF)者於各入口即拒(期交所之代號、個股之代號與其陣列), 不去除換行後照收; syncData同步拋', async function() {
+        //TX-API-1、TX-SRC-TAIFEX-1(代號之格式為整個字串相符)
+        let FUT = 'invalid dataset.code: must be a futures code like \'TX\' or \'MTX\''
+        let INST = 'invalid dataset.code: must be a futures product code like \'TXF\' or \'MXF\', or \'ALL\''
+        let SYM = 'must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\''
+        for (let [dataset, code, msg] of [['futures', 'TX\r', FUT], ['futures', 'TX\n', FUT], ['futures', 'ALL\r', FUT], ['instFutures', 'TXF\n', INST], ['instFutures', 'ALL\r\n', INST]]) {
+            let d = { dataset, code }
+            let es = [
+                await rejected(wd.downloadData(d, '2026-11-26', '2026-11-27', mk())),
+                await rejected(wd.saveData('e7', d, mk())),
+                await rejected(wd.readData('e7', d, null, mk())),
+                thrown(() => wd.syncData('e7', d, mk())),
+            ]
+            assert.deepStrictEqual(es.map((e) => e.message), [msg, msg, msg, msg])
+        }
+        for (let s of ['2330\r', '2330\n', '2330.TW\r', '00631L\r\n']) {
+            assert.strictEqual((await rejected(wd.readData('e7', 'instStock', s, mk()))).message, `invalid symbol: ${SYM}`)
+            assert.strictEqual((await rejected(wd.readData('e7', 'instStock', ['2317', s], mk()))).message, `invalid symbol[1]: ${SYM}`)
+        }
+        noSideEffect('e7')
+    })
+
+    it('E8 opt.onTrace給了而不是函數者視為未給: opt.debug為true時各入口各警告一次(固定詞彙), 未給debug者不警告', async function() {
+        //TX-API-3(執行參數無效改用預設; w-dwdata-source之readRun)
+        let run = async (x) => {
+            getOptReader.resetWarned()
+            let msgs = []
+            let o = mk({ dayStart: '2099-01-01', onTrace: SECRET, funLog: (m) => msgs.push(m), ...x })
+            await wd.downloadData('instStock', '2099-01-01', '2099-01-02', o)
+            await wd.saveData('e8', 'instStock', o)
+            wd.syncData('e8', 'instStock', o).stop()
+            return msgs
+        }
+        assert.deepStrictEqual(await run({ debug: true }), ['downloadData', 'saveData', 'syncData'].map((fn) => `[w-dwdata-twexch ${fn}] invalid opt.onTrace: must be a function, using default null`))
+        assert.deepStrictEqual([await run({}), warns], [[], []], '未給debug者不警告')
+    })
+
+    it('E9 opt.fdData(寫入目標): 純空白、含純空白之路徑段者即拒; Windows另拒保留名與以點、空白結尾之段; 先於連網與建夾, syncData同步拋; readData(只供讀取)之純空白改用預設並於debug時警告, 不檢Windows之名稱', async function() {
+        //TX-API-3(w-dwdata-source之readFdWrite、readFdRead)
+        let WIN = 'invalid opt.fdData: must not contain a name that is reserved on Windows or ends with a dot or space'
+        let cases = [
+            ['  ', 'invalid opt.fdData: must be a non-blank string'],
+            ['\u3000', 'invalid opt.fdData: must be a non-blank string'],
+            [`${fdRoot}/e9/ /x`, 'invalid opt.fdData: must not contain a blank path segment'],
+        ]
+        if (process.platform === 'win32') {
+            cases.push(...['con', 'NUL', 'com1', 'x.', 'x ', 'con/x'].map((v) => [`${fdRoot}/e9/${v}`, WIN]))
+        }
+        for (let [fdData, msg] of cases) {
+            assert.strictEqual((await rejected(wd.saveData('e9', 'instStock', mk({ fdData })))).message, msg)
+            assert.strictEqual(thrown(() => wd.syncData('e9', 'instStock', mk({ fdData }))).message, msg, 'syncData同步拋')
+        }
+        noSideEffect('e9')
+        for (let fdData of ['  ', `${fdRoot}/e9/ /x`]) {
+            getOptReader.resetWarned()
+            let msgs = []
+            assert.deepStrictEqual(await wd.readData('e9-none', 'instStock', '2330', { fdData, debug: true, funLog: (m) => msgs.push(m) }), { rows: [], missingDays: [] })
+            assert.deepStrictEqual(msgs, ['[w-dwdata-twexch readData] invalid opt.fdData: must be a non-blank string without blank path segments or NUL characters, using default \'./data\''])
+        }
+        let msgs = []
+        await wd.readData('e9-none', 'instStock', '2330', { fdData: `${fdRoot}/e9/con`, debug: true, funLog: (m) => msgs.push(m) })
+        assert.deepStrictEqual(msgs, [], '只供讀取之路徑不檢Windows之名稱')
+    })
+
+    it('E10 嚴格鍵所適用之函數(README之Strict options): readData不連網, 不讀opt.proxy、opt.endpoint與重抓之鍵; downloadData不存檔, 不讀opt.fdData、opt.dayStart、opt.dayEnd與重抓之鍵(給了無效值亦不拒)', async function() {
+        //TX-API-3(各入口所讀之鍵)
+        let refetch = { refetchDays: SECRET, refetchRecent: -1, recheckMissing: 'x' }
+        assert.deepStrictEqual(await wd.readData('e10', 'instMarket', null, { fdData: fdRoot, proxy: SECRET, endpoint: SECRET, ...refetch }), { rows: [], missingDays: [] })
+        let rows = await wd.downloadData('instStock', '2026-11-26', '2026-11-27', mk({ fdData: '', dayStart: SECRET, dayEnd: SECRET, ...refetch }))
+        assert.deepStrictEqual([...new Set(rows.map((r) => r.time))], ['2026-11-26T00:00:00', '2026-11-27T00:00:00'])
+    })
+
+    it('E11 陣列之空洞視為無效之元素而拒(訊息帶索引): dataset、symbol、opt.refetchDays', async function() {
+        //TX-API-1、TX-API-3
+        let hole = (a, b) => {
+            let r = [a]
+            r[2] = b
+            return r
+        }
+        let ds = await rejected(wd.saveData('e11', hole('instStock', 'instMarket'), mk()))
+        assert.ok(ds.message.startsWith('invalid dataset[1]: must be one of '), 'dataset之空洞')
+        assert.ok(thrown(() => wd.syncData('e11', hole('instStock', 'instMarket'), mk())).message === ds.message, 'syncData同')
+        assert.strictEqual((await rejected(wd.readData('e11', 'instStock', hole('2330', '2317'), mk()))).message, 'invalid symbol[1]: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\'')
+        assert.strictEqual((await rejected(wd.saveData('e11', 'instStock', mk({ refetchDays: hole('2026-11-26', '2026-11-27') })))).message, 'invalid opt.refetchDays[1]: must be a date string YYYY-MM-DD')
+        noSideEffect('e11')
+    })
+
+    it('E12 JSDoc與README所載之回傳形狀與實際之鍵相同: 入口之五個函數、syncData之控制物件、readData、aggregateFutures之列、saveData之結果與其failed、missing、shrunk之列', async function() {
+        //TX-API-1
+        let read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+        let src = read('../src/WDwdataTwexch.mjs')
+        let agg = read('../src/sources/taifex/aggregate.mjs')
+        let md = read('../README.md')
+        //returnsOf, 某宣告之前最近一段JSDoc之@returns(一列)
+        let returnsOf = (c, decl) => {
+            let i = c.indexOf(decl)
+            assert.ok(i > 0 && c.indexOf(decl, i + 1) === -1, `宣告恰一處: ${decl}`)
+            let m = /@returns (.*)/.exec(c.slice(c.lastIndexOf('/**', i), i))
+            assert.ok(m !== null, `有@returns: ${decl}`)
+            return m[1]
+        }
+        //keysIn, 文字內head之後第一個「{ a, b }」之各鍵
+        let keysIn = (s, head) => {
+            let i = s.indexOf(head)
+            assert.ok(i >= 0, `有「${head}」`)
+            let m = /\{ ([A-Za-z]+(?:, [A-Za-z]+)*) \}/.exec(s.slice(i + head.length))
+            assert.ok(m !== null, `「${head}」之後有鍵之列舉`)
+            return m[1].split(', ')
+        }
+        assert.deepStrictEqual(keysIn(returnsOf(src, 'let WDwdataTwexch = '), '回傳物件'), Object.keys(wd))
+        let table = md.slice(md.indexOf('returns an object with exactly these keys'), md.indexOf('## Datasets (TWSE'))
+        assert.deepStrictEqual([...table.matchAll(/^\| `([A-Za-z]+)` \|/gm)].map((m) => m[1]), Object.keys(wd), 'README之表')
+
+        let sync = wd.syncData('e12', 'instStock', mk())
+        sync.stop()
+        assert.deepStrictEqual(keysIn(returnsOf(src, 'let syncData = '), '控制物件'), Object.keys(sync))
+
+        let bars = wd.aggregateFutures([{ time: '2026-07-01T00:00:00', code: 'TX', session: 'regular', month: '202607', open: 100, high: 110, low: 90, close: 105, volume: 30, openInterest: 50 }])
+        assert.deepStrictEqual(keysIn(returnsOf(agg, 'let aggregateFutures = '), '每筆為'), Object.keys(bars[0]))
+
+        //一次存檔同時得failed(11-25)、missing(11-26)、shrunk(11-27; 重取之回應少一檔)
+        await wd.saveData('e12', 'instStock', mk({ dayStart: '2026-11-27' }))
+        server.override((report, key) => {
+            if (report !== 'T86') {
+                return undefined
+            }
+            return key === '2026-11-25' ? { status: 500, body: '' } : key === '2026-11-26' ? { body: { stat: STAT_NODATA } } : { body: t86Body(key, 3) }
+        })
+        let res = await wd.saveData('e12', 'instStock', mk({ dayStart: '2026-11-25', refetchDays: ['2026-11-27'] }))
+        assert.deepStrictEqual([res.failed.length, res.missing.length, res.shrunk.length], [1, 1, 1])
+        let doc = returnsOf(src, 'let saveData = ')
+        assert.deepStrictEqual(keysIn(doc, '結果物件').sort(), Object.keys(res).sort())
+        assert.deepStrictEqual(keysIn(md, 'Result (from `w-dwdata-source`): ').sort(), Object.keys(res).sort(), 'README之結果物件')
+        for (let k of ['failed', 'missing', 'shrunk']) {
+            assert.deepStrictEqual(keysIn(doc, `${k}為 [`).sort(), Object.keys(res[k][0]).sort(), k)
+        }
+        assert.deepStrictEqual(keysIn(returnsOf(src, 'let readData = '), 'resolve回傳'), Object.keys(await wd.readData('e12', 'instStock', '2330', mk())))
     })
 
 })

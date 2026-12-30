@@ -86,4 +86,31 @@ describe('unit-taifexAggregate', function() {
         assert.strictEqual(JSON.stringify(rs), snap)
     })
 
+    it('G7 陣列之空洞不是列: 不論在首、中、尾皆以同一固定訊息拋(不拋執行環境之TypeError)', function() {
+        //TX-SRC-TAIFEX-6
+        let first = [row({}), row({ month: '202608' })]
+        delete first[0]
+        let mid = [row({}), row({ month: '202608' }), row({ month: '202609' })]
+        delete mid[1]
+        let last = [row({})]
+        last.length = 2
+        for (let v of [new Array(1), first, mid, last]) {
+            assert.throws(() => aggregateFutures(v), (err) => err.constructor === Error && err.message === 'invalid rows: must be an array of rows of the futures dataset')
+        }
+    })
+
+    it('G8 可作主力之月份皆無量而一為null、一為0(該日之量全在無報價之月份): null以0計, 取到期較早之月份, 與列序無關', function() {
+        //TX-SRC-TAIFEX-6
+        let a = row({ month: '202607', open: 101, high: 111, low: 91, close: 106, volume: null, openInterest: 3 })
+        let b = row({ month: '202608', open: 102, high: 112, low: 92, close: 107, volume: 0, openInterest: 4 })
+        let c = row({ month: '202609', open: null, volume: 5, openInterest: 6 })
+        for (let rs of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+            let r = aggregateFutures(rs)
+            assert.deepStrictEqual(r.map((x) => [x.month, x.open, x.high, x.low, x.close, x.volume, x.openInterest]), [['202607', 101, 111, 91, 106, 5, 13]])
+        }
+        //early為0、late為null者亦同
+        let r2 = [[{ ...a, volume: 0 }, { ...b, volume: null }, c], [{ ...b, volume: null }, { ...a, volume: 0 }, c]].map((rs) => aggregateFutures(rs)[0].month)
+        assert.deepStrictEqual(r2, ['202607', '202607'])
+    })
+
 })

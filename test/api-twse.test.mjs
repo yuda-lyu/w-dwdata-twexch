@@ -678,4 +678,138 @@ describe('api-twse', function() {
         assert.ok(fs.existsSync(calOf('a22', '2026-11')), '跨月後重取之整月快取')
     })
 
+    it('A23 syncData之再起動: stop後而舊輪尚未結束時再run者, 舊輪結束後立即開新輪(不並行、不等同步間隔), 其間又stop者不開; 於syncDone之回調內run者立即開新輪', async function() {
+        //TX-API-2(w-dwdata-source之createSync; README之Known limitations)
+        let release = null
+        let reached = false
+        let holdDay = (day) => {
+            let hold = new Promise((resolve) => {
+                release = resolve
+            })
+            reached = false
+            server.reset()
+            server.override((report, key) => {
+                if (report === 'T86' && key === day && !reached) {
+                    reached = true
+                    return { hold, body: t86Body(key) }
+                }
+                return undefined
+            })
+        }
+        let evs = []
+        let nOf = (type) => evs.filter((e) => e.type === type).length
+        let onSync = null
+        let onTrace = (e) => {
+            evs.push(e)
+            if (e.type === 'syncDone' && onSync !== null) {
+                onSync()
+            }
+        }
+        let sync = wd.syncData('a23', 'instStock', mk({ dayStart: '2026-11-01', onTrace }))
+        try {
+            holdDay('2026-11-21')
+            sync.run()
+            await waitUntil(() => reached)
+            sync.stop()
+            sync.run()
+            await new Promise((resolve) => realSetTimeout(resolve, 20)) //否定斷言之觀察窗
+            assert.deepStrictEqual([nOf('syncRun'), server.reqs()], [1, ['FMTQIK 2026-11', 'T86 2026-11-02', 'T86 2026-11-21']], '舊輪未結束前不並行')
+            release()
+            await waitUntil(() => nOf('syncDone') === 1)
+            assert.deepStrictEqual([nOf('syncRun'), nOf('syncSkip'), clock.mono()], [2, 0, 0], '舊輪結束後即開新輪, 時鐘未推進')
+            assert.deepStrictEqual(server.reqs().slice(3), ['FMTQIK 2026-11', 'T86 2026-11-26', 'T86 2026-11-27'], '新輪自未存之日接續')
+            sync.stop()
+
+            //其間又stop者不開新輪
+            evs = []
+            fs.rmSync(path.join(fdRoot, 'a23'), { recursive: true, force: true })
+            holdDay('2026-11-02')
+            sync.run()
+            await waitUntil(() => reached)
+            sync.stop()
+            sync.run()
+            sync.stop()
+            release()
+            await waitUntil(() => fs.existsSync(fpOf('a23', 'T86', '2026-11-02', 'head.json')))
+            await new Promise((resolve) => realSetTimeout(resolve, 20)) //否定斷言之觀察窗
+            assert.deepStrictEqual([nOf('syncRun'), server.reqs()], [1, ['FMTQIK 2026-11', 'T86 2026-11-02']])
+
+            //於syncDone之回調內run
+            evs = []
+            server.reset()
+            onSync = () => {
+                if (nOf('syncDone') === 1) {
+                    sync.run()
+                }
+                else {
+                    sync.stop()
+                }
+            }
+            sync.run()
+            await waitUntil(() => nOf('syncDone') === 2)
+            assert.deepStrictEqual([evs.filter((e) => e.type.startsWith('sync')).map((e) => e.type), clock.mono()], [['syncRun', 'syncDone', 'syncRun', 'syncDone'], 0])
+        }
+        finally {
+            sync.stop()
+            release()
+        }
+    })
+
+    it('A24 已存之檔不合格而來源本次回無資料: 本體仍可解析者(缺表頭、大小不符、端點不同)亦記failed(unrepaired)而不記shrunk, 兩檔不動; 其後來源有資料即修復', async function() {
+        //TX-API-2(w-dwdata-source之依鍵提交與壞檔之保留; README之Behaviour of saveData)
+        let damages = {
+            headMissing: (fph) => fs.rmSync(fph),
+            size: (fph) => fs.writeFileSync(fph, JSON.stringify({ ...JSON.parse(fs.readFileSync(fph, 'utf8')), size: 1 })),
+            endpoint: (fph) => fs.writeFileSync(fph, JSON.stringify({ ...JSON.parse(fs.readFileSync(fph, 'utf8')), endpoint: 'http://127.0.0.1:1/' })),
+        }
+        for (let [k, damage] of Object.entries(damages)) {
+            let name = `a24-${k}`
+            server.reset()
+            await wd.saveData(name, 'instStock', mk({ dayStart: '2026-11-27' }))
+            let fpb = fpOf(name, 'T86', '2026-11-27', 'body.gz')
+            let fph = fpOf(name, 'T86', '2026-11-27', 'head.json')
+            damage(fph)
+            let snap = () => [fpb, fph].map((fp) => (fs.existsSync(fp) ? crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex') : null))
+            let s0 = snap()
+            server.override((report) => (report === 'T86' ? { body: { stat: STAT_NODATA } } : undefined))
+            let r = await wd.saveData(name, 'instStock', mk({ dayStart: '2026-11-27' }))
+            assert.deepStrictEqual([r.status, r.failed.map((f) => [f.unit, f.kind, f.request]), r.shrunk, r.nMarked, r.missing], ['failed', [['2026-11-27', 'unrepaired', null]], [], 0, []], k)
+            assert.deepStrictEqual(snap(), s0, `${k}: 兩檔不動`)
+            server.reset()
+            let r2 = await wd.saveData(name, 'instStock', mk({ dayStart: '2026-11-27' }))
+            assert.deepStrictEqual([r2.status, r2.nSaved, r2.failed], ['saved', 1, []], `${k}: 修復`)
+            assert.deepStrictEqual((await wd.readData(name, 'instStock', '2330', { fdData: fdRoot })).rows, [t86Expect('2026-11-27', 0)])
+        }
+    })
+
+    it('A25 停抓冷卻中而未送出之請求: 同一次執行、同一主機只印一列(kind為notRequested、attempts為0), failed仍逐報表記; downloadData同, 回undefined; 同一次執行內停抓後略過之日不另印', async function() {
+        //TX-API-2(w-dwdata-source之冷卻與紀錄; downloadData之JSDoc)
+        server.override((report) => (report === 'T86' ? { status: 429, body: '' } : undefined))
+        let r1 = await wd.saveData('a25', 'instStock', mk({ dayStart: '2026-11-01' }))
+        assert.deepStrictEqual(r1.failed.map((f) => f.kind), ['rateLimited', 'notRequested', 'notRequested', 'notRequested'])
+        assert.deepStrictEqual(logs.filter((v) => v.includes('kind[notRequested]')), [], '同一次執行內停抓後略過之日不另印')
+        server.reset()
+        logs = []
+        let r2 = await wd.saveData('a25', ['instStock', 'instMarket', 'marginMarket'], mk({ dayStart: '2026-11-01', refetchDays: ['2026-10-30'] }))
+        assert.deepStrictEqual([server.reqs(), r2.failed.map((f) => [f.report, f.kind, f.attempts])], [[], ['T86', 'BFI82U', 'MI_MARGN'].map((v) => [v, 'calendar-notRequested', 0])])
+        let line = logs.filter((v) => v.includes('kind[notRequested]'))
+        assert.ok(line.length === 1 && line[0].startsWith('can not get twse report[T86] unit[list] req[2026-11] kind[notRequested]') && line[0].includes('attempts[0]'), '三個報表只印一列')
+        logs = []
+        assert.strictEqual(await wd.downloadData('instStock', '2026-10-29', '2026-11-27', mk()), undefined)
+        assert.deepStrictEqual([server.reqs(), logs.filter((v) => v.includes('kind[notRequested]')).length], [[], 1])
+    })
+
+    it('A26 結果之first與last只計寫入資料之單位(只寫無資料記號者為null); readData只檢核範圍內之單位(範圍外之壞檔不讀不驗)', async function() {
+        //TX-API-2(w-dwdata-source之runSave、runRead; README之Result與Options)
+        server.override((report, key) => (report === 'T86' && key === '2026-11-27' ? { body: { stat: STAT_NODATA } } : undefined))
+        let r1 = await wd.saveData('a26', 'instStock', mk({ dayStart: '2026-11-27' }))
+        assert.deepStrictEqual([r1.status, r1.nSaved, r1.nMarked, r1.first, r1.last], ['saved', 0, 1, null, null])
+        let r2 = await wd.saveData('a26', 'instStock', mk({ dayStart: '2026-11-01' }))
+        assert.deepStrictEqual([r2.nSaved, r2.first, r2.last], [3, '2026-11-02', '2026-11-26'])
+        fs.writeFileSync(fpOf('a26', 'T86', '2026-11-02', 'body.gz'), 'garbage')
+        assert.strictEqual((await wd.readData('a26', 'instStock', '2330', { fdData: fdRoot, dayStart: '2026-11-03' })).rows.length, 2)
+        let e = await rejected(wd.readData('a26', 'instStock', '2330', { fdData: fdRoot }))
+        assert.ok(e.message.startsWith('invalid data file: ') && e.message.includes('unit[2026-11-02]'), '範圍內之壞檔即拒')
+    })
+
 })

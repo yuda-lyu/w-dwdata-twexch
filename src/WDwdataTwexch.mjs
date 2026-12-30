@@ -159,7 +159,7 @@ let checkSymbol = (scope, symbol) => {
 /**
  * 建立臺灣各交易所公開日報之下載、存檔(續抓)、同步與讀取之函數。
  *
- * @returns {Object} 回傳物件 { downloadData, saveData, syncData, readData }
+ * @returns {Object} 回傳物件 { downloadData, saveData, syncData, readData, aggregateFutures }
  * @example
  *
  * import WDwdataTwexch from 'w-dwdata-twexch'
@@ -175,7 +175,7 @@ let WDwdataTwexch = () => {
 
     /**
      * 下載指定資料集於期間(含兩端，台北之日期)內各交易日之資料(不存檔)。證交所之資料集：公開報表(只含上市；網頁資料介面，無服務保證)，只送出日期，不需金鑰；交易日取自證交所之每月市場成交資訊(每月一個請求)，再逐交易日請求一次報表(長歷史請用saveData)；只請求已過公布寬限之日(opt.timeGrace，預設次日起)。期交所之資料集({ dataset: 'futures'或'instFutures', code })：每月一個POST請求(範圍為該月夾在代號之首日或三大法人之可查窗(今日前推3年)與今日之間；不送出起日晚於迄日或在未來之請求)，回應為Big5之CSV，含今日已公布之列(不用opt.timeGrace)；三大法人在可查窗外之月不請求、無列。
-     * 回傳：成功時為各列之陣列(依日期遞增；個股之資料集每日每檔一列，全市場之資料集每日一列；各列之time為'YYYY-MM-DDT00:00:00')；任一單位失敗(重試後仍失敗、回應格式未知、被來源拒絕、交易日曆失敗)時為undefined；經請求而失敗者以console.log印出報表、單位與分類(交易日曆之請求之單位印為list，另以req[YYYY-MM]標示月份)，未經請求之失敗(如已過完之月之交易日曆無資料或無交易日、限流後未送出之請求)不印出；必須參數或嚴格鍵無效時reject(先於任何連網，訊息不帶輸入值)。來源回無資料之日不產生列。
+     * 回傳：成功時為各列之陣列(依日期遞增；個股之資料集每日每檔一列，全市場之資料集每日一列；各列之time為'YYYY-MM-DDT00:00:00')；任一單位失敗(重試後仍失敗、回應格式未知、被來源拒絕、交易日曆失敗)時為undefined；經請求而失敗者以console.log印出報表、單位與分類(交易日曆之請求之單位印為list，另以req[YYYY-MM]標示月份)，先前之執行所設之停抓(限流、封鎖等)尚在冷卻而本次未送出者，同一次執行、同一主機至多印一列(kind[notRequested]、attempts[0])；其他未經請求之失敗(如已過完之月之交易日曆無資料或無交易日)不印出；必須參數或嚴格鍵無效時reject(先於任何連網，訊息不帶輸入值)。來源回無資料之日不產生列。
      *
      * @async
      * @function downloadData
@@ -210,7 +210,7 @@ let WDwdataTwexch = () => {
     /**
      * 補抓指定資料集所用之報表自起日至今(或opt.dayEnd)之各交易日並逐日存檔(經w-dwdata-source之runSave)：<opt.fdData>/<name>/twse/<報表>/<YYYY>/<YYYY-MM-DD>.body.gz(來源回應之原樣位元組以gzip壓縮)與同名之.head.json(表頭：來源、報表、日期、狀態、本體之編碼、端點、取得時刻、本體之位元組數與SHA-256)；交易日曆(已過完之月)以回應之原樣快取於<…>/twse/FMTQIK/<YYYY>/<YYYY-MM>.json，同一次呼叫、同一台北日之各報表共用同一月之交易日曆(只請求一次)。marginStock與marginMarket共用MI_MARGN之檔(以陣列同時給定時只請求一次)。
      * 期交所之資料集每代號每月一檔：<opt.fdData>/<name>/taifex/<futures或instFutures>/<代號>/<YYYY>/<YYYY-MM>.body.gz(回應原樣：Big5之CSV，或無資料記號之提示頁)與.head.json；取得於該月結束(台北)之前之月(開放中)下次重取並依鍵提交(月後重取而位元組相同只更新表頭)，存有月結束後取得之檔後即略過；重取少列者不覆蓋(shrunk)，開放中之月維持開放(每次呼叫重取至來源涵蓋或刪除該月之兩檔)，以refetch重取之已結束月不受此限；寫於月後之無資料記號不自動重驗(recheckMissing)；已結束之月之空回應寫無資料記號(state為'unconfirmed'，記入missing)，當月者不寫(計入nPending)；三大法人在可查窗(今日前推3年)外之月不請求、記入unavailable；不送出起日晚於迄日或在未來之請求(來源回HTTP 520)。
-     * 已存且正文合格(表頭之雜湊、端點與正文之格式、日期、欄組皆驗)之日不重抓；壞檔、寫到一半之檔、端點不同之檔重抓。已存之檔不合格而來源本次無資料可寫者保留原檔、記入failed(kind為'unrepaired')。單日失敗(含格式未知)記入failed、續抓他日，下次呼叫自然補抓；限流或封鎖(含疑似封鎖頁)與連續opt.netFailTimes次連線失敗只停同一主機之後續請求(記為notRequested)。
+     * 已存且正文合格(表頭之雜湊、端點與正文之格式、日期、欄組皆驗)之日不重抓；壞檔、寫到一半之檔、端點不同之檔重抓。已存之檔不合格而來源本次無資料可寫者，不論其本體可否解析，保留原檔、記入failed(kind為'unrepaired')。單日失敗(含格式未知)記入failed、續抓他日，下次呼叫自然補抓；限流或封鎖(含疑似封鎖頁)與連續opt.netFailTimes次連線失敗只停同一主機之後續請求(記為notRequested)。
      * 只請求已過公布寬限之日(opt.timeGrace)；交易日而已過寬限仍無資料者寫無資料記號(state為'unconfirmed')、記入missing，之後不自動重抓(opt.recheckMissing為true時重驗)。依鍵提交:新回應之代號(或列名)未涵蓋既有檔之代號者不覆蓋、記入shrunk;新舊本體相同者不寫(nUnchanged)。
      * 必須參數或嚴格鍵無效即reject(先於任何連網、建夾、寫檔，訊息不帶輸入值)；寫檔失敗記入failed(kind為'saveError'，console只印報表、日期與錯誤碼)。
      *
@@ -219,7 +219,7 @@ let WDwdataTwexch = () => {
      * @param {String} name - 資料名稱分類(資料夾名；單一段之合法檔名)
      * @param {String|Object|Array} dataset - 資料集之指定(同downloadData)或其非空陣列
      * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)
-     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(寫入目標)；給了而無效即拒
+     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(寫入目標)；給了而無效即拒(空字串、純空白、含純空白之路徑段、含NUL；於Windows另含保留名如con、nul，以及以點或空白結尾之段)
      * @param {String} [opt.dayStart] - 起日'YYYY-MM-DD'，預設為報表之最早日(T86為2012-05-02、BFI82U為2004-04-07、MI_MARGN為2001-01-02)；給了而無效即拒
      * @param {String} [opt.dayEnd] - 迄日'YYYY-MM-DD'(不得早於opt.dayStart)，預設為今日；給了而無效即拒
      * @param {Array} [opt.refetchDays=[]] - 不論已存與否皆重新請求之日(重驗來源之事後更正；其月之交易日曆亦重取)；給了而無效即拒
@@ -227,7 +227,7 @@ let WDwdataTwexch = () => {
      * @param {Boolean} [opt.recheckMissing=false] - 是否重驗無資料記號之日(及其資料集無列之日)；給了而無效即拒
      * @param {Integer} [opt.netFailTimes=3] - 同一主機連續此數次連線層失敗即停其後續請求(0不停)，無效改用預設
      * 其餘選項(opt.endpoint、opt.proxy與執行參數)同downloadData；opt.onTrace另有'unit'(source、report、unit、state、kind)與'halt'事件。
-     * @returns {Promise} 回傳Promise，resolve回傳w-dwdata-source之結果物件 { status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable }：status為'failed'(有失敗之單位)、'anomaly'(無失敗而有shrunk)、'saved'(本次有寫檔)或'upToDate'；fd為<fdData>/<name>之絕對路徑與haltedKeys(主機)為結構欄位，勿整份印入紀錄；failed為 [{ source, report, unit, kind, httpStatus, attempts, request }](request為該失敗所屬請求之呼叫序號，一個請求供多個報表或單位者同號，停抓而未送出者亦有序號，非請求本身結果之失敗如unrepaired、saveError為null；交易日曆之月之失敗之unit為'YYYY-MM'，kind冠'calendar-')；missing為 [{ dataset, unit }]；shrunk為 [{ source, report, unit, nOld, nNew, nLost }](鍵數)；unavailable為超出可查窗之單位
+     * @returns {Promise} 回傳Promise，resolve回傳w-dwdata-source之結果物件 { status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable }：status為'failed'(有失敗之單位)、'anomaly'(無失敗而有shrunk)、'saved'(本次有寫檔)或'upToDate'；fd為<fdData>/<name>之絕對路徑與haltedKeys(主機)為結構欄位，勿整份印入紀錄；first與last為本次寫入資料之單位(計入nSaved者)中最早與最晚者，沒有者為null(只寫無資料記號者不計，其數見nMarked)；failed為 [{ source, report, unit, kind, httpStatus, attempts, request }](request為該失敗所屬請求之呼叫序號，一個請求供多個報表或單位者同號，停抓而未送出者亦有序號，非請求本身結果之失敗如unrepaired、saveError為null；交易日曆之月之失敗之unit為'YYYY-MM'，kind冠'calendar-')；missing為 [{ dataset, unit }]；shrunk為 [{ source, report, unit, nOld, nNew, nLost }](鍵數)；unavailable為超出可查窗之單位
      */
     let saveData = async (name, dataset, opt) => {
         let s = readSave('saveData', name, dataset, opt)
@@ -235,7 +235,7 @@ let WDwdataTwexch = () => {
     }
 
     /**
-     * 建立一個定時同步之任務，定期補抓(同saveData；經w-dwdata-source之createSync)。參數於建立時即檢測(同saveData，無效同步拋錯)並存為快照，其後每輪以同一快照執行。某輪尚未結束時到點之下一輪略過；每輪之失敗只印出(不含資料名稱)，下一輪再試；stop後不再執行，進行中之輪於下一個單位前停止送出請求(重試等待中亦停)，stop後不再呼叫觀察回調。
+     * 建立一個定時同步之任務，定期補抓(同saveData；經w-dwdata-source之createSync)。參數於建立時即檢測(同saveData，無效同步拋錯)並存為快照，其後每輪以同一快照執行。某輪尚未結束時到點之下一輪略過；每輪之失敗只印出(不含資料名稱)，下一輪再試；stop後不再執行，進行中之輪於下一個單位前停止送出請求(重試等待中亦停)，stop後不再呼叫觀察回調。stop後再run即開新輪(不接續被停止之輪)：前一輪尚未結束者，於其結束後立即開始，不並行；於'syncDone'之觀察回調內run者亦立即開新輪。
      *
      * @function syncData
      * @param {String} name - 資料名稱分類，同saveData
@@ -253,15 +253,15 @@ let WDwdataTwexch = () => {
 
     /**
      * 讀取saveData已存之資料(不連網；非同步逐檔讀取；經w-dwdata-source之runRead)：個股之資料集回傳指定代號之各日之列(依日期遞增；某日該代號不在來源之表內者無該日之列)，全市場之資料集回傳各日之列。各列之time為'YYYY-MM-DDT00:00:00'(台北之日期；與w-dwdata-twstock日線之time同格式，可依time對齊)。
-     * missingDays為範圍內已存為無資料記號之日，以及已存而該資料集無列之日(未存之日不列；補抓見saveData)。尚未存檔(資料夾不存在)者回傳空結果；讀到不合之檔(非saveData所寫、損壞、只有本體而缺表頭、或格式未知)即reject 'invalid data file: ...'(訊息含報表與日期；以saveData重抓即修復，來源無資料可寫時saveData記unrepaired，確認可棄後刪該單位之兩檔)。
+     * missingDays為範圍內已存為無資料記號之日，以及已存而該資料集無列之日(未存之日不列；補抓見saveData)。尚未存檔(資料夾不存在)者回傳空結果；只讀取並檢核範圍內之單位(範圍外之檔不讀不驗)，讀到不合之檔(非saveData所寫、損壞、只有本體而缺表頭、或格式未知)即reject 'invalid data file: ...'(訊息含報表與日期；以saveData重抓即修復，來源無資料可寫時saveData記unrepaired，確認可棄後刪該單位之兩檔)。
      *
      * @async
      * @function readData
      * @param {String} name - 資料名稱分類，同saveData
      * @param {String|Object} dataset - 資料集之指定，同downloadData
      * @param {String|Array|null} symbol - 個股之資料集為代號(如'2330'、'2330.TW'、'00878')或代號陣列(回傳之rows為 { 代號: 各列之陣列 }，代號為去後綴之大寫)；全市場之資料集為null或undefined
-     * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)
-     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(只供讀取)；給了而無效改用預設(opt.debug時警告)
+     * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)；只讀下列各鍵與opt.debug、opt.funLog，不連網故不讀opt.proxy、opt.endpoint
+     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(只供讀取)；給了而無效(空字串、純空白、含純空白之路徑段、含NUL)改用預設(opt.debug時警告)
      * @param {String} [opt.dayStart] - 只讀此日(含)以後，'YYYY-MM-DD'；給了而無效即拒
      * @param {String} [opt.dayEnd] - 只讀此日(含)以前，'YYYY-MM-DD'，不得早於opt.dayStart；給了而無效即拒
      * @returns {Promise} 回傳Promise，resolve回傳 { rows, missingDays }

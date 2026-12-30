@@ -405,4 +405,21 @@ describe('api-taifex', function() {
         assert.deepStrictEqual([r2.halted, r2.failed.map((f) => [f.unit, f.kind])], [true, [['2026-09', 'invalidResponse'], ['2026-10', 'notRequested'], ['2026-11', 'notRequested']]])
     })
 
+    it('F16 已結束之月只缺表頭(本體仍可解析)而來源本次回僅表頭之CSV: 記failed(unrepaired)而不記shrunk、不寫記號, 本體不動; 其後來源有資料即修復', async function() {
+        //TX-SRC-TAIFEX-4、TX-API-2(w-dwdata-source之壞檔之保留)
+        await wd.saveData('f16', TX, mk({ dayStart: '2026-09-01', dayEnd: '2026-09-30' }))
+        let fpb = fpOf('f16', 'futures', 'TX', '2026-09', 'body.gz')
+        let fph = fpOf('f16', 'futures', 'TX', '2026-09', 'head.json')
+        fs.rmSync(fph)
+        let b0 = fs.readFileSync(fpb)
+        server.override(() => ({ body: toBig5(`${HEAD_FUT}\n`) }))
+        let r = await wd.saveData('f16', TX, mk({ dayStart: '2026-09-01', dayEnd: '2026-09-30' }))
+        assert.deepStrictEqual([r.status, r.failed.map((f) => [f.unit, f.kind]), r.shrunk, r.nMarked, r.missing], ['failed', [['2026-09', 'unrepaired']], [], 0, []])
+        assert.ok(fs.readFileSync(fpb).equals(b0) && !fs.existsSync(fph), '本體不動、不寫表頭')
+        server.reset()
+        let r2 = await wd.saveData('f16', TX, mk({ dayStart: '2026-09-01', dayEnd: '2026-09-30' }))
+        assert.deepStrictEqual([r2.status, r2.nSaved], ['saved', 1])
+        assert.deepStrictEqual((await wd.readData('f16', TX, null, mk())).rows, futOf('TX', '2026-09-01', '2026-09-30'))
+    })
+
 })

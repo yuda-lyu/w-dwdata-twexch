@@ -29,7 +29,7 @@
 | `src/sources/taifex/adapters.mjs` | 兩資料集 × 代號之鉤子(`defineAdapter`;依代號建一次)、回應之分類、代號之檢測 | TX-SRC-TAIFEX-3~5 |
 | `src/sources/taifex/aggregate.mjs` | 主力月份連續日線(純函數) | TX-SRC-TAIFEX-6 |
 
-盤點:本套件只經公開入口引用底層——`grep -rn "w-dwdata-source/src/" src` 只得 `WDwdataSource.mjs`;測試只引用其 `test/tools/`(`fakeServer`、`fakeTimers`、`resetGates`、`netGuard`、`adapterContract`).本套件不自寫底層已提供之機制(請求、節制、存檔、補抓、假伺服器);交易日曆之跨呼叫快取為來源自理之輔助資料(底層之單位檔不供輔助資料,rulebook_users〈日報型〉),保留.底層依賴為 `^1.0.2`(`isOpen` 之第三參數、`env.shared`、`env.fetch` 之 `label`、`failed` 之 `request`、同一注入時鐘跨呼叫共用冷卻皆以此版為前提).
+盤點:本套件只經公開入口引用底層——`grep -rn "w-dwdata-source/src/" src` 只得 `WDwdataSource.mjs`;測試只引用其 `test/tools/`(`fakeServer`、`fakeTimers`、`resetGates`、`netGuard`、`adapterContract`).本套件不自寫底層已提供之機制(請求、節制、存檔、補抓、假伺服器);交易日曆之跨呼叫快取為來源自理之輔助資料(底層之單位檔不供輔助資料,rulebook_users〈日報型〉),保留.底層依賴為 `^1.0.26`(`isOpen` 之第三參數、`env.shared`、`env.fetch` 之 `label`、`failed` 之 `request`、同一注入時鐘跨呼叫共用冷卻自 1.0.2 起;TX-API-2 之再起動、`unrepaired`,TX-API-3 之 `opt.fdData`、`opt.onTrace` 兩項以 1.0.26 為前提).底層改版時,逐項核對其 `rulebook_users`〈晚於 … 之影響〉之「日報型」一欄.
 
 ## 規則
 
@@ -40,7 +40,7 @@
 
 ### TX-API-1 介面與跨套件契約
 
-- 預設匯出 `WDwdataTwexch()` 回傳之鍵恰為 `downloadData`、`saveData`、`syncData`、`readData`、`aggregateFutures`(E1;後者為期交所之純函數,2026-12-03 第 2 輪之 b 加入);資料集之指定為字串或 `{ dataset, code }`(不需代號者多帶即拒;期交所之資料集須帶代號,漏給即拒;E3);`readData` 回 `{ rows, missingDays }`,依代號之資料集之 `symbol` 須不給(F11、E3).
+- 預設匯出 `WDwdataTwexch()` 回傳之鍵恰為 `downloadData`、`saveData`、`syncData`、`readData`、`aggregateFutures`(E1;後者為期交所之純函數,2026-12-03 第 2 輪之 b 加入);資料集之指定為字串或 `{ dataset, code }`(不需代號者多帶即拒;期交所之資料集須帶代號,漏給即拒;E3);`readData` 回 `{ rows, missingDays }`,依代號之資料集之 `symbol` 須不給(F11、E3).JSDoc 之 `@returns` 與 README 所載之回傳形狀須與實際之鍵相同(E12 自動比對:入口之五鍵、控制物件、`readData`、`aggregateFutures` 之列、`saveData` 之結果與其 `failed`、`missing`、`shrunk` 之列).
 - **跨套件契約**:各列之 `time` 為 `'YYYY-MM-DDT00:00:00'`(台北日期),與 w-dwdata-twstock 日線之 `time` 同格式,供使用端對齊(A1、A8).
 - `saveData` 回底層之結果物件;`status` 為 `'failed'`、`'anomaly'`、`'saved'`、`'upToDate'`(A4、A6、A12、A13).`failed` 每筆為 `{ source, report, unit, kind, httpStatus, attempts, request }`;`request` 為該失敗所屬請求之本次呼叫序號,一請求供多報表者同號、停抓而未送出者亦有號,非請求本身結果(`unrepaired`、`saveError` 等)為 null(F6、A6、A11、A19、A20).
 
@@ -49,13 +49,16 @@
 - `saveData`/`syncData` → `runSave(groups, { root, endpoints, from, to, refetch…, run, timers })`,同報表之資料集合為一組(A10、A12);`downloadData` → `runDownload`;`readData` → `runRead`(結果之 `missing` 改名 `missingDays`、代號分組);`syncData` → `createSync`(`label` 為套件代號,不放資料名稱;觀察回調交 createSync).
 - 執行參數之預設(來源所給):`timeRequestGap` 3000、`timeRequest` 30000、`timeGrace` 86400000、`userAgent` `'Mozilla/5.0'`、`timeSyncInterval` 21600000(E5、A15、A14).
 - 時鐘:`saveData`、`downloadData` 於每次呼叫時取 `runtime.timers`(undefined 為底層之真時鐘)交底層;`syncData` 於建立時取一次,排程與各輪共用(A14;變異 W23、W30、W32 證其接線).注入之時鐘物件原樣交底層,同一物件於多次呼叫共用節制與停抓冷卻(與真時鐘同;A6 以假時鐘驗:停抓後之下一次呼叫不送出,期滿照常);測試各段需獨立者以 `resetGates()` 或換新時鐘.
-- 底層提供之行為(本套件之測試驗其接線):失敗續抓、停抓限同鍵(主機)與其冷卻、疑似封鎖頁停抓、不跟隨轉址、壞檔與端點不同重抓、不合格之已存檔而來源無資料可寫者保留並記 `unrepaired`(A21)、只有本體之單位 `readData` reject(A9、F4)、依鍵提交、寫前驗、新舊相同不寫、同報表互斥、同步之 stop(A3~A21).
+- 底層提供之行為(本套件之測試驗其接線):失敗續抓、停抓限同鍵(主機)與其冷卻、疑似封鎖頁停抓、不跟隨轉址、壞檔與端點不同重抓、不合格之已存檔而來源無資料可寫者保留並記 `unrepaired`,不論其本體可否解析、不記 `shrunk`(A21、A24、F16;三大法人窗外而只缺表頭之月仍為 `unavailable`,F15)、只有本體之單位 `readData` reject(A9、F4)、依鍵提交、寫前驗、新舊相同不寫、同報表互斥、同步之 stop(A3~A21)、同步之再起動(`stop()` 後舊輪未結束時再 `run()`,舊輪結束後立即開新輪,不並行;`syncDone` 之回調內 `run()` 立即開新輪;A23)、先前之停抓尚在冷卻而未送出者同一次執行、同一主機至多印一列(`failed` 仍逐單位;A25)、`first` 與 `last` 只計寫入資料之單位、讀取只檢核範圍內之單位(A26).上述只驗接線,不在本套件重寫.
 
 ### TX-API-3 選項(dspec〈輸入參數之檢測機制〉,經底層之讀取函數)
 
 - 次序:`readerOf` → `rejectOpt`(V4)→ `rejectProxy`(會連網之入口;`opt.proxy` 給了即拒)→ `checkName` → 資料集 → `readEndpoints` → `readFdWrite`(寫入目標)→ `readDayRange` → `readRefetch` → `readRun`;`readData` 用 `readFdRead`(只供讀取,K3)且不拒 proxy(不連網).
+- **嚴格鍵只於讀取它之函數檢測**(刻意;E10):`proxy`、`endpoint` 為 `downloadData`、`saveData`、`syncData`;`dayStart`、`dayEnd` 為 `saveData`、`syncData`、`readData`;`refetchRecent`、`refetchDays`、`recheckMissing` 為 `saveData`、`syncData`;`opt` 本身為四個函數;`fdData` 於 `saveData`、`syncData` 為嚴格鍵,於 `readData` 無效時改用預設(`debug` 為 true 時警告).不讀之鍵給了亦不拒;README〈Strict options〉之表與此相同.
+- `opt.fdData`(寫入目標)另拒純空白、含純空白路徑段者;Windows 上另拒保留名、以點或空白結尾之段、`<>:"|?*`;皆先於建夾與連網(E9;底層之檢查,不重寫).`opt.onTrace` 給了而不是函數者視為未給,`debug` 為 true 時警告(E8).
+- 代號與 `symbol` 之格式以 `^…$` 比對全字串,帶結尾換行者拒絕(E7);收陣列之公開參數(資料集、`symbol`、`refetchDays`、`aggregateFutures` 之 `rows`)遇陣列之空洞皆以固定訊息拒絕(E11、G7).
 - 檢測先於連網、建夾、寫檔(V17);訊息不帶輸入值(V19、V20);陣列元素帶索引(`symbol[i]`、`opt.refetchDays[i]`).
-- 測試:`test/api-entrances.test.mjs` E1~E6.
+- 測試:`test/api-entrances.test.mjs` E1~E11.
 
 ### TX-DAY-1 日期與曆法運算用 wsemi(2026-12-03;使用者裁示第 846 項;跨套件規格〈自有套件之共用依賴宣告〉二)
 
@@ -133,8 +136,8 @@
 
 ### TX-SRC-TAIFEX-6 主力月份連續日線(`aggregateFutures`;tx820 G4、G16;§4 第 4 點)
 
-- 只取一般時段之單一月份;每日之開高低收取成交量最大之月份(開高低收皆須大於 0;平手取到期較早之月份,再平手取開高低收較小者——與列序無關;實查之來源同日依月份遞增,故與使用端既有之彙整一致);量與未沖銷量為各單一月份之合計(null 以 0 計;同日同月份之重複列照計,同使用端既有之彙整;實查之重複列只見於價差,不計入);合計不大於 0 之日略過;無 `opt.session`(盤後之未沖銷量來源恆為 `-`,G4);輸入不合即拋(訊息不帶輸入值).
-- 站點:`src/sources/taifex/aggregate.mjs`.測試:`unit-taifexAggregate` G1~G6;`api-taifex` F11.
+- 只取一般時段之單一月份;每日之開高低收取成交量最大之月份(開高低收皆須大於 0;量之 null 以 0 計,平手取到期較早之月份,再平手取開高低收較小者——與列序無關;實查之來源同日依月份遞增,故與使用端既有之彙整一致);量與未沖銷量為各單一月份之合計(null 以 0 計;同日同月份之重複列照計,同使用端既有之彙整;實查之重複列只見於價差,不計入);合計不大於 0 之日略過;無 `opt.session`(盤後之未沖銷量來源恆為 `-`,G4);輸入不合即拋(訊息不帶輸入值);陣列之空洞不是列,同以 `invalid rows: must be an array of rows of the futures dataset` 拒絕(檢查須用會走訪空洞者如 `findIndex`;`every`、`some` 略過空洞).
+- 站點:`src/sources/taifex/aggregate.mjs`.測試:`unit-taifexAggregate` G1~G8;`api-taifex` F11.
 
 ### TX-PKG-1 標準檔
 
@@ -146,6 +149,7 @@
 
 ## 破壞性變更紀錄
 
+- 2026-12-30(1.0.22 發布後;tx1794,底層 1.0.26):壞檔而本體仍可解析、來源無資料者由 `shrunk`(`anomaly`)改記 `failed` 之 `unrepaired`;`syncData` 之 `stop()` 後再 `run()`、`syncDone` 回調內 `run()` 立即開新輪(原為 `syncSkip` 後等同步間隔);`gate`、`attempt` 回調內 `stop()` 者該次不送出;`opt.fdData` 之純空白段與 Windows 之無效名稱於連網前拒絕(原於下載後 `saveError`),讀取之警告文字改變;只含全形空白之 `name` 拒絕,空白者之訊息改變;`opt.onTrace` 不是函數者於 `debug` 時警告;`aggregateFutures` 遇空洞改為固定訊息.使用端之作法見 README〈Breaking changes〉.
 - 2026-12-03(1.0.3 發布後;日期運算改用 wsemi,第 846 項):公開介面與正常輸入之行為不變(改前 dist 與改後 dist 之請求序列、結果與讀回之列相同);差異只在本套件正常運作寫不出之邊界——年份 0000~0099 之月末依該年之曆(原對映為 19xx):本套件不寫出此類月檔(期貨行情夾至首日、三大法人窗外不送出),手工放入者其跨月之列由「收」改為「檔案不合格」(`readData` reject);迄月 9999-12 之月份序列不再多列(原多列約 108 萬個月);內部檔 `src/days.mjs` 刪除 `monthsOf`、`lastDayOf`、`addDays`、`addMonths`、`addYears`,`src/sources/twse/calendar.mjs` 不再轉出前二者.
 - 2026-12-03(1.0.1 發布後;改用 w-dwdata-source 1.0.2):`failed` 每筆多 `request`;期交所之月改依取得時刻判開放(原「當月與前一月」皆重取;前一月之無資料記號不再自動重驗);同一次呼叫(同一台北日)之各報表共用交易日曆(含失敗),紀錄多 `req[YYYY-MM]`;`readData` 遇只有本體之單位 reject(原靜默略過);壞檔而來源無資料可寫記 `unrepaired` 並保留(原以無資料記號覆寫);`opt.timeGrace` 收任意非負安全整數;`onTrace` 之 `unit` 多狀態 `refreshed`、單位迴圈之 `halt` 另帶 `req`、`request`.
 - 2026-12-03(未發布前;第 2 輪之 b):加期交所之 `futures`、`instFutures`、`opt.endpoint.taifex`、入口之 `aggregateFutures`;資料集之錯誤訊息列出新資料集;`opt.endpoint` 之錯誤訊息之鍵為 `'twse', 'taifex'`.
@@ -157,11 +161,11 @@
 |---|---|---|
 | `test/unit-twseReports.test.mjs` | U1~U13 | TX-SRC-TWSE-1~3、5 |
 | `test/unit-twseAdapters.test.mjs` | H1~H7 | TX-API-1;TX-DAY-1;TX-SRC-TWSE-1、3~6 |
-| `test/api-twse.test.mjs` | A1~A22 | TX-API-1~2;TX-SRC-TWSE-3~5 |
-| `test/api-entrances.test.mjs` | E1~E6 | TX-API-1、TX-API-3 |
+| `test/api-twse.test.mjs` | A1~A26 | TX-API-1~2;TX-SRC-TWSE-3~5 |
+| `test/api-entrances.test.mjs` | E1~E12 | TX-API-1、TX-API-3 |
 | `test/unit-taifexParse.test.mjs` | T1~T11 | TX-DAY-1;TX-SRC-TAIFEX-1~4 |
-| `test/unit-taifexAggregate.test.mjs` | G1~G6 | TX-SRC-TAIFEX-6 |
+| `test/unit-taifexAggregate.test.mjs` | G1~G8 | TX-SRC-TAIFEX-6 |
 | `test/unit-taifexAdapters.test.mjs` | K1~K9 | TX-DAY-1;TX-SRC-TAIFEX-1、2、4、5 |
-| `test/api-taifex.test.mjs` | F1~F15 | TX-API-1、2;TX-SRC-TAIFEX-1~6 |
+| `test/api-taifex.test.mjs` | F1~F16 | TX-API-1、2;TX-SRC-TAIFEX-1~6 |
 
-合計 89 案(證交所與介面 48、期交所 41).期交所之夾具為實查之回應(`test/fixtures/taifex-*.csv`,以 UTF-8 存、測試時以 `test/tools/big5.mjs` 還原為 Big5);假期交所 `test/tools/fakeTaifex.mjs` 對起日晚於迄日或在未來之請求記入 violations,`api-taifex` 結束時斷言為空.骨架類之測試(第一輪之 `unit-core` K1~K7、`api-core` B1~B7)已由 w-dwdata-source 自帶之測試涵蓋(對照見 `sgud/state/state.md`).
+合計 102 案(證交所與介面 58、期交所 44).期交所之夾具為實查之回應(`test/fixtures/taifex-*.csv`,以 UTF-8 存、測試時以 `test/tools/big5.mjs` 還原為 Big5);假期交所 `test/tools/fakeTaifex.mjs` 對起日晚於迄日或在未來之請求記入 violations,`api-taifex` 結束時斷言為空.骨架類之測試(第一輪之 `unit-core` K1~K7、`api-core` B1~B7)已由 w-dwdata-source 自帶之測試涵蓋(對照見 `sgud/state/state.md`).
