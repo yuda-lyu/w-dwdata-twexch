@@ -1,6 +1,7 @@
 import addYear from 'wsemi/src/addYear.mjs'
 import getMonthLastDay from 'wsemi/src/getMonthLastDay.mjs'
 import getTimeBetween from 'wsemi/src/getTimeBetween.mjs'
+import ismonth from 'wsemi/src/ismonth.mjs'
 import { defineAdapter, fixedOffsetClock } from 'w-dwdata-source/src/WDwdataSource.mjs'
 import { monthOf, maxDay, minDay } from '../../days.mjs'
 import { readAlert, toSlash } from './csv.mjs'
@@ -45,7 +46,7 @@ let windowStartOf = (today) => addYear(today, -INST_WINDOW_YEARS)
 
 
 /**
- * 回應本體之分類(內部使用；交w-dwdata-source之env.fetch)：CSV而合格者依列數為'ok'或'empty'(僅表頭)；提示頁'查無資料'為'empty'，'日期時間錯誤'為'empty'(交由obtain依可查窗判斷)或'badRequest'(dateIsEmpty為false者)，其餘之提示頁為'badRequest'；非CSV亦非提示頁(空本體、他種HTML；疑似封鎖頁)為'invalidResponse'(重試；用盡即停抓該主機)；截斷之列(某列之欄數少於應有)為'unknownFormat'而重試(用盡只該月失敗、不停抓，以免單月之壞回應擋住其後各月)；表頭不是已知之欄組或列不合格為'unknownFormat'(不重試)。
+ * 回應本體之分類(內部使用；交w-dwdata-source之env.fetch)：CSV而合格者依列數為'ok'或'empty'(僅表頭)；提示頁'查無資料'為'empty'，'日期時間錯誤'為'empty'(交由obtain依可查窗判斷)或'badRequest'(dateIsEmpty為false者)，其餘之提示頁為'badRequest'；非CSV亦非提示頁(空本體、他種HTML；疑似封鎖頁)為'invalidResponse'(重試；用盡即停抓該主機)；截斷(不以換行結尾、某列之欄數少於應有、三大法人某日某商品之身份別不全)為'unknownFormat'而重試(用盡只該月失敗、不停抓，以免單月之壞回應擋住其後各月)；表頭不是已知之欄組或列不合格為'unknownFormat'(不重試)。
  *
  * @function classifyBody
  * @param {Buffer} body - 回應本體
@@ -204,7 +205,7 @@ let makeAdapter = (dataset, code) => {
         keysOf: (parsed) => parsed.keys,
         listUnits,
         unitKeyOfDay: (day) => monthOf(day),
-        isUnitKey: (key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key),
+        isUnitKey: (key) => ismonth(key),
         isOpen: isOpenUnit,
         obtain,
         classifyEmpty: (unit, er) => {

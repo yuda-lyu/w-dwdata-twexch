@@ -812,4 +812,35 @@ describe('api-twse', function() {
         assert.ok(e.message.startsWith('invalid data file: ') && e.message.includes('unit[2026-11-02]'), '範圍內之壞檔即拒')
     })
 
+    it('A27 來源改了數值之寫法(某數值欄之值全部無法辨認): 該日failed(unknownFormat)而不重試、不寫檔, 續抓他日, 來源恢復後補齊; downloadData回undefined; 已存之檔如此者readData拒絕, saveData重抓修復', async function() {
+        //TX-SRC-TWSE-2、TX-API-2: 值全為null而照存為靜默缺漏
+        let DAY = '2026-11-26'
+        let broken = t86Body(DAY)
+        broken.data.forEach((r) => {
+            r[4] = `${r[4]}.00`
+        })
+        let bad = (report, key) => (report === 'T86' && key === DAY ? { body: broken } : undefined)
+        server.override(bad)
+        let r1 = await wd.saveData('a27', 'instStock', mk({ dayStart: DAY, retryTimes: 3 }))
+        assert.deepStrictEqual([r1.status, r1.halted, r1.nSaved, r1.failed.map((f) => [f.unit, f.kind, f.attempts]), r1.missing], ['failed', false, 1, [[DAY, 'unknownFormat', 1]], []])
+        assert.deepStrictEqual(server.reqs(), ['FMTQIK 2026-11', `T86 ${DAY}`, 'T86 2026-11-27'])
+        assert.deepStrictEqual(['body.gz', 'head.json'].map((x) => fs.existsSync(fpOf('a27', 'T86', DAY, x))), [false, false])
+        assert.strictEqual(await wd.downloadData('instStock', DAY, '2026-11-27', mk()), undefined)
+        server.reset()
+        let r2 = await wd.saveData('a27', 'instStock', mk({ dayStart: DAY }))
+        assert.deepStrictEqual([r2.status, r2.nSaved, r2.nSkipped], ['saved', 1, 1])
+
+        //已存之檔: 表頭與本體相符而某欄全部無法辨認
+        let buf = Buffer.from(JSON.stringify(broken), 'utf8')
+        let h = headOf('a27', 'T86', DAY)
+        fs.writeFileSync(fpOf('a27', 'T86', DAY, 'body.gz'), zlib.gzipSync(buf))
+        fs.writeFileSync(fpOf('a27', 'T86', DAY, 'head.json'), JSON.stringify({ ...h, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') }))
+        let e = await rejected(wd.readData('a27', 'instStock', '2330', { fdData: fdRoot }))
+        assert.ok(e.message.startsWith('invalid data file: ') && e.message.includes(`unit[${DAY}]`))
+        server.reset()
+        let r3 = await wd.saveData('a27', 'instStock', mk({ dayStart: DAY }))
+        assert.deepStrictEqual([r3.status, r3.nSaved, server.reqs()], ['saved', 1, ['FMTQIK 2026-11', `T86 ${DAY}`]])
+        assert.deepStrictEqual((await wd.readData('a27', 'instStock', '2330', { fdData: fdRoot })).rows, [t86Expect(DAY, 0), t86Expect('2026-11-27', 0)])
+    })
+
 })

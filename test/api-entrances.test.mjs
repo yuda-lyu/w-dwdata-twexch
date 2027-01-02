@@ -7,7 +7,7 @@ import { resetGates } from 'w-dwdata-source/test/tools/resetGates.mjs'
 import * as netGuard from 'w-dwdata-source/test/tools/netGuard.mjs'
 import runtime from '../src/runtime.mjs'
 import WDwdataTwexch from '../src/WDwdataTwexch.mjs'
-import { STAT_NODATA, t86Body } from './tools/fixtureTwse.mjs'
+import { STAT_NODATA, t86Body, bfiBody, margnBody, fmtqikBody } from './tools/fixtureTwse.mjs'
 import { createTwseServer } from './tools/fakeTwse.mjs'
 
 
@@ -47,6 +47,20 @@ let revoked = () => {
     p.revoke()
     return p.proxy
 }
+
+
+//thrower, 第二個元素讀取即拋錯之陣列; noProto, 沒有原型之陣列
+let thrower = (v) => {
+    let a = [v, v]
+    Object.defineProperty(a, 1, {
+        enumerable: true,
+        get: () => {
+            throw new Error(SECRET)
+        },
+    })
+    return a
+}
+let noProto = (a) => Object.setPrototypeOf(a, null)
 
 
 describe('api-entrances', function() {
@@ -127,14 +141,22 @@ describe('api-entrances', function() {
             [() => wd.saveData('a/b', 'instStock', mk()), null],
             [() => wd.saveData('..', 'instStock', mk()), null],
             [() => wd.saveData('e3', SECRET, mk()), DS],
-            [() => wd.saveData('e3', 5, mk()), DS],
+            [() => wd.saveData('e3', 5, mk()), `${DS}, or a non-empty array of them`],
+            [() => wd.saveData('e3', null, mk()), `${DS}, or a non-empty array of them`],
+            [() => wd.saveData('e3', undefined, mk()), `${DS}, or a non-empty array of them`],
+            [() => wd.saveData('e3', new Map(), mk()), `${DS}, or a non-empty array of them`],
+            [() => wd.saveData('e3', noProto(['instStock']), mk({ dayStart: SECRET })), 'invalid opt.dayStart: must be a date string YYYY-MM-DD'],
+            [() => wd.saveData('e3', thrower('instStock'), mk()), `${DS}, or a non-empty array of them`],
             [() => wd.saveData('e3', { dataset: SECRET }, mk()), DS],
             [() => wd.saveData('e3', { dataset: 'instStock', code: SECRET }, mk()), 'invalid dataset.code: must be absent for a dataset without codes'],
             [() => wd.saveData('e3', [], mk()), `${DS}, or a non-empty array of them`],
             [() => wd.saveData('e3', ['instStock', SECRET], mk()), DS.replace('invalid dataset:', 'invalid dataset[1]:')],
             [() => wd.saveData('e3', ['instStock', { dataset: 'instMarket', code: 'X' }], mk()), 'invalid dataset[1].code: must be absent for a dataset without codes'],
-            [() => wd.saveData('e3', revoked(), mk()), DS],
+            [() => wd.saveData('e3', revoked(), mk()), `${DS}, or a non-empty array of them`],
             [() => wd.downloadData(['instStock'], '2026-11-26', '2026-11-27', mk()), DS],
+            [() => wd.downloadData(noProto(['instStock']), '2026-11-26', '2026-11-27', mk()), DS],
+            [() => wd.downloadData(revoked(), '2026-11-26', '2026-11-27', mk()), DS],
+            [() => wd.downloadData(5, '2026-11-26', '2026-11-27', mk()), DS],
             [() => wd.downloadData('instStock', SECRET, '2026-11-27', mk()), 'invalid timeStart: must be a date string YYYY-MM-DD'],
             [() => wd.downloadData('instStock', '2026-11-26', '2026-02-30', mk()), 'invalid timeEnd: must be a date string YYYY-MM-DD'],
             [() => wd.downloadData('instStock', '2026-11-27', '2026-11-26', mk()), 'invalid timeEnd: must be a date string YYYY-MM-DD not earlier than timeStart'],
@@ -143,6 +165,7 @@ describe('api-entrances', function() {
             [() => wd.readData('e3', 'instStock', ['2330', SECRET], mk()), 'invalid symbol[1]: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\''],
             [() => wd.readData('e3', 'instStock', [], mk()), 'invalid symbol: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\', or a non-empty array of them'],
             [() => wd.readData('e3', 'instStock', revoked(), mk()), 'invalid symbol: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\', or a non-empty array of them'],
+            ...[5, null, undefined, {}, Object('2330'), thrower('2330')].map((v) => [() => wd.readData('e3', 'instStock', v, mk()), 'invalid symbol: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\', or a non-empty array of them']),
             [() => wd.readData('e3', 'instMarket', '2330', mk()), 'invalid symbol: must be null or undefined for a market-wide dataset'],
             [() => wd.saveData('e3', 'futures', mk()), 'invalid dataset.code: must be a futures code like \'TX\' or \'MTX\''],
             [() => wd.saveData('e3', { dataset: 'futures', code: 'ALL' }, mk()), 'invalid dataset.code: must be a futures code like \'TX\' or \'MTX\''],
@@ -329,7 +352,10 @@ describe('api-entrances', function() {
         ]
         if (process.platform === 'win32') {
             cases.push(...['con', 'NUL', 'com1', 'x.', 'x ', 'con/x'].map((v) => [`${fdRoot}/e9/${v}`, WIN]))
+            cases.push(...['x<', 'x>', 'x:y', 'x"', 'x|y', 'x?', 'x*', 'x\u0001'].map((v) => [`${fdRoot}/e9/${v}`, 'invalid opt.fdData: must not contain a name with control characters or <>:"|?*']))
+            cases.push([`${fdRoot}/e9/x|y/z`, 'invalid opt.fdData: must not contain a parent folder name with control characters or <>:"|?*'])
         }
+        cases.push([`${fdRoot}/e9/x\ud800y`, 'invalid opt.fdData: must not contain a lone surrogate'])
         for (let [fdData, msg] of cases) {
             assert.strictEqual((await rejected(wd.saveData('e9', 'instStock', mk({ fdData })))).message, msg)
             assert.strictEqual(thrown(() => wd.syncData('e9', 'instStock', mk({ fdData }))).message, msg, 'syncData同步拋')
@@ -367,6 +393,225 @@ describe('api-entrances', function() {
         assert.strictEqual((await rejected(wd.readData('e11', 'instStock', hole('2330', '2317'), mk()))).message, 'invalid symbol[1]: must be a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\'')
         assert.strictEqual((await rejected(wd.saveData('e11', 'instStock', mk({ refetchDays: hole('2026-11-26', '2026-11-27') })))).message, 'invalid opt.refetchDays[1]: must be a date string YYYY-MM-DD')
         noSideEffect('e11')
+    })
+
+    it('E13 opt.fdData為相對路徑(含未給之預設)者於呼叫當時定案: saveData、syncData(含其後各輪)、readData呼叫後改變工作目錄, 寫讀(含已過完之月之交易日曆快取)仍在呼叫時之位置', async function() {
+        //TX-API-4
+        server.override((report, key) => (report === 'FMTQIK' && key === '2026-10' ? { body: fmtqikBody(key, ['2026-10-30']) } : report === 'T86' && key === '2026-10-30' ? { body: t86Body(key) } : undefined))
+        let dayStart = '2026-10-30'
+        let DAYS = ['2026-10-30', ...CAL['2026-11']]
+        let calOf = (fd, name) => path.join(fd, name, 'twse', 'FMTQIK', '2026', '2026-10.json')
+        let cwd = process.cwd()
+        let a = path.join(fdRoot, 'e13', 'a')
+        let b = path.join(fdRoot, 'e13', 'b')
+        fs.mkdirSync(a, { recursive: true })
+        fs.mkdirSync(b, { recursive: true })
+        //at, 於a呼叫f後立即改到b
+        let at = (f) => {
+            process.chdir(a)
+            let r = f()
+            process.chdir(b)
+            return r
+        }
+        let noFd = (x) => {
+            let o = mk(x)
+            delete o.fdData
+            return o
+        }
+        try {
+            for (let [name, o, fd] of [['rel', mk({ fdData: './d/e', dayStart }), path.join(a, 'd', 'e')], ['def', noFd({ dayStart }), path.join(a, 'data')]]) {
+                let res = await at(() => wd.saveData(name, 'instStock', o))
+                assert.deepStrictEqual([res.nSaved, res.fd, fs.existsSync(path.join(fd, name, 'twse', 'T86')), fs.existsSync(calOf(fd, name))], [6, path.join(fd, name), true, true])
+                let r = await at(() => wd.readData(name, 'instStock', '2330', { ...(o.fdData && { fdData: o.fdData }) }))
+                assert.deepStrictEqual(r.rows.map((v) => v.time), DAYS.map((d) => `${d}T00:00:00`))
+            }
+            //syncData: 建立後即改變工作目錄才run; 第二輪亦寫於建立時之位置(刪除一日後於該處補回)
+            let waits = []
+            let done = () => new Promise((resolve) => waits.push(resolve))
+            let sync = at(() => wd.syncData('sync', 'instStock', mk({
+                fdData: 'd',
+                dayStart,
+                timeSyncInterval: 1000,
+                onTrace: (e) => {
+                    if (e.type === 'syncDone') {
+                        waits.shift()()
+                    }
+                }
+            })))
+            try {
+                let fps = [path.join(a, 'd', 'sync', 'twse', 'T86', '2026', '2026-11-27.body.gz'), calOf(path.join(a, 'd'), 'sync')]
+                let exists = () => fps.map((fp) => fs.existsSync(fp))
+                let p1 = done()
+                sync.run()
+                await p1
+                assert.deepStrictEqual(exists(), [true, true], '第一輪')
+                fps.forEach((fp) => fs.rmSync(fp))
+                let p2 = done()
+                clock.advance(1000)
+                await p2
+                assert.deepStrictEqual(exists(), [true, true], '第二輪')
+            }
+            finally {
+                sync.stop()
+            }
+            assert.deepStrictEqual(fs.readdirSync(b), [], '改變後之工作目錄不得有寫入')
+        }
+        finally {
+            process.chdir(cwd)
+        }
+    })
+
+    it('E14 工作目錄本身含純空白之資料夾而opt.fdData為相對路徑者拒絕, 訊息指明使用端之參數(不是底層之內部名稱), 先於連網與建夾', async function() {
+        //TX-API-4(交給底層之rootName)
+        let cwd = process.cwd()
+        let fd = path.join(fdRoot, 'e14', '\u3000', 'x')
+        fs.mkdirSync(fd, { recursive: true })
+        let statuses = []
+        try {
+            process.chdir(fd)
+            let MSG = 'must not contain a blank path segment'
+            assert.strictEqual((await rejected(wd.saveData('e14', 'instStock', mk({ fdData: './d' })))).message, `invalid opt.fdData: ${MSG}`)
+            assert.strictEqual((await rejected(wd.readData('e14', 'instStock', '2330', { fdData: './d' }))).message, `invalid opt.fdData: ${MSG}`)
+            await new Promise((resolve) => {
+                let sync = wd.syncData('e14', 'instStock', mk({
+                    fdData: './d',
+                    onTrace: (e) => {
+                        if (e.type === 'syncDone') {
+                            statuses.push(e.status)
+                            sync.stop()
+                            resolve()
+                        }
+                    }
+                }))
+                sync.run()
+            })
+            assert.deepStrictEqual([statuses, server.reqs(), fs.readdirSync(fd)], [['error'], [], []])
+        }
+        finally {
+            process.chdir(cwd)
+        }
+    })
+
+    it('E15 部分數值儲存格無法辨認: 各列照收(該格為null), opt.debug為true時各函數每報表提示一次(經opt.funLog, 未給者console.warn; 只含報表名與格數之比例), 不帶內容; 未給debug者不提示; funLog拋錯不影響結果', async function() {
+        //TX-API-3、TX-SRC-TWSE-2
+        let CELL = '12.3456789' //不合整數格式之內容(不得出現於提示)
+        server.override((report, key) => {
+            if (report === 'T86') {
+                let b = t86Body(key, 3)
+                b.data[1][2] = CELL
+                if (key === '2026-11-27') {
+                    b.data[2][3] = CELL //各日之比例不同, 仍只提示一次
+                }
+                return { body: b }
+            }
+            if (report === 'MI_MARGN') {
+                let b = margnBody(key, 2)
+                b.tables[1].data[0][2] = CELL
+                return { body: b }
+            }
+            if (report === 'BFI82U') {
+                let b = bfiBody(key)
+                b.data[0][1] = CELL
+                return { body: b }
+            }
+            return undefined
+        })
+        let line = (fn, report, n, m) => `[w-dwdata-twexch ${fn}] invalid twse report[${report}]: must be integers in all number cells (${n} of ${m} cells are not), using default null`
+        let msgs = []
+        let infos = []
+        let on = {
+            debug: true,
+            funLog: (m, info) => {
+                msgs.push(m)
+                infos.push(info)
+            }
+        }
+        let take = () => msgs.splice(0)
+
+        let rows = await wd.downloadData('instStock', '2026-11-26', '2026-11-27', mk(on))
+        assert.deepStrictEqual([rows.length, rows[1].foreignMainlandExDealerBuy, rows[5].foreignMainlandExDealerSell, rows[0].foreignMainlandExDealerBuy !== null], [6, null, null, true])
+        assert.deepStrictEqual(take(), [line('downloadData', 'T86', 1, 51)])
+        assert.deepStrictEqual(infos, [{ fn: 'w-dwdata-twexch downloadData', reason: 'invalid', key: 'T86' }])
+        await wd.downloadData('instMarket', '2026-11-26', '2026-11-26', mk(on))
+        await wd.downloadData('marginMarket', '2026-11-26', '2026-11-26', mk(on))
+        assert.deepStrictEqual(take(), [line('downloadData', 'BFI82U', 1, 3 * bfiBody('2026-11-26').data.length), line('downloadData', 'MI_MARGN', 1, 41)], '大盤之兩資料集')
+
+        //同一報表之兩資料集仍只請求一次、提示一次; 不同報表各一次
+        let n0 = server.reqs().length
+        let res = await wd.saveData('e15', ['instStock', 'marginStock', 'marginMarket'], mk(on))
+        assert.deepStrictEqual([res.status, res.nSaved, server.reqs().length - n0], ['saved', 4, 5])
+        assert.deepStrictEqual(take(), [line('saveData', 'T86', 1, 51), line('saveData', 'MI_MARGN', 1, 41)])
+        await wd.saveData('e15', 'instStock', mk(on))
+        assert.deepStrictEqual(take(), [line('saveData', 'T86', 1, 51)], '每次呼叫各自計')
+        let r = await wd.readData('e15', 'marginStock', '2317', { fdData: fdRoot, ...on })
+        assert.deepStrictEqual([r.rows.length, take()], [2, [line('readData', 'MI_MARGN', 1, 41)]])
+
+        //syncData: 兩輪合計一次
+        let waits = []
+        let done = () => new Promise((resolve) => waits.push(resolve))
+        let sync = wd.syncData('e15', 'instStock', mk({
+            ...on,
+            timeSyncInterval: 1000,
+            onTrace: (e) => {
+                if (e.type === 'syncDone') {
+                    waits.shift()()
+                }
+            }
+        }))
+        try {
+            let p1 = done()
+            sync.run()
+            await p1
+            let p2 = done()
+            clock.advance(1000)
+            await p2
+        }
+        finally {
+            sync.stop()
+        }
+        assert.deepStrictEqual(take(), [line('syncData', 'T86', 1, 51)])
+
+        //未給funLog者經console.warn; 未給debug者不提示; funLog拋錯不影響結果
+        assert.deepStrictEqual(warns, [])
+        await wd.downloadData('instStock', '2026-11-26', '2026-11-26', mk({ debug: true }))
+        assert.deepStrictEqual(warns.splice(0), [line('downloadData', 'T86', 1, 51)])
+        await wd.downloadData('instStock', '2026-11-26', '2026-11-26', mk({ funLog: on.funLog }))
+        assert.deepStrictEqual([msgs, warns], [[], []])
+        let bad = await wd.downloadData('instStock', '2026-11-26', '2026-11-26', mk({
+            debug: true,
+            funLog: () => {
+                throw new Error(SECRET)
+            }
+        }))
+        assert.strictEqual(bad.length, 3)
+        //沒有無法辨認之格者不提示
+        server.override(null)
+        await wd.downloadData('instStock', '2026-11-26', '2026-11-26', mk(on))
+        assert.deepStrictEqual(msgs, [])
+    })
+
+    it('E16 陣列之每個元素只讀一次(檢測之值即使用之值): dataset、symbol', async function() {
+        //TX-API-3
+        let flip = (first, then) => {
+            let n = 0
+            let a = [null]
+            Object.defineProperty(a, 0, {
+                enumerable: true,
+                get: () => {
+                    n++
+                    return n === 1 ? first : then
+                },
+            })
+            return [a, () => n]
+        }
+        let [ds, nDs] = flip('instStock', SECRET)
+        let res = await wd.saveData('e16', ds, mk())
+        assert.deepStrictEqual([res.datasets, res.nSaved, nDs()], [['instStock'], 2, 1])
+        let [sym, nSym] = flip('2330.tw', SECRET)
+        let r = await wd.readData('e16', 'instStock', sym, { fdData: fdRoot })
+        assert.deepStrictEqual([Object.keys(r.rows), r.rows['2330'].length, nSym()], [['2330'], 2, 1])
+        let dup = await wd.readData('e16', 'instStock', ['2317', '2330.TW', '2317.tw', '2330'], { fdData: fdRoot })
+        assert.deepStrictEqual(Object.keys(dup.rows), ['2317', '2330'], '去後綴後去重複')
     })
 
     it('E12 JSDoc與README所載之回傳形狀與實際之鍵相同: 入口之五個函數、syncData之控制物件、readData、aggregateFutures之列、saveData之結果與其failed、missing、shrunk之列', async function() {

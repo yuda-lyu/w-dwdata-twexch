@@ -13,8 +13,8 @@ let I = Object.fromEntries(NAMES.map((n, i) => [n, i]))
 //FIELDS, 回傳之欄位(依序)
 let FIELDS = ['time', 'code', 'month', 'session', 'open', 'high', 'low', 'close', 'change', 'changePct', 'volume', 'settle', 'openInterest', 'lastBid', 'lastAsk', 'historyHigh', 'historyLow', 'halted', 'spreadVolume']
 
-//SESSIONS, 交易時段: 來源之'一般'(日盤)與'盤後'(夜盤)
-let SESSIONS = { 一般: 'regular', 盤後: 'after' }
+//SESSIONS, 交易時段: 來源之'一般'(日盤)與'盤後'(夜盤); 以來源之值查表, 故用Map(物件會查到原型上之同名屬性, 如'constructor')
+let SESSIONS = new Map([['一般', 'regular'], ['盤後', 'after']])
 
 //reMonth, 到期月份(週別): 月份'202607'、週別'202607W1'、價差'202607/202608'、'202607W1/202607W2'(來源之欄尾有補空白, 已去除)
 let reMonth = /^\d{6}(W\d{1,2})?(\/\d{6}(W\d{1,2})?)?$/
@@ -66,7 +66,7 @@ let parseFutures = (buf, p) => {
         if (!reMonth.test(month)) {
             return fail('month')
         }
-        let session = SESSIONS[c[I['交易時段']].trim()]
+        let session = SESSIONS.get(c[I['交易時段']].trim())
         if (session === undefined) {
             return fail('session')
         }

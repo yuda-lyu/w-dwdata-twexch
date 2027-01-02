@@ -1,7 +1,7 @@
 import assert from 'assert'
 import fs from 'fs'
 import { checkAdapterContract } from 'w-dwdata-source/test/tools/adapterContract.mjs'
-import { ADAPTERS, CLOCK } from '../src/sources/twse/adapters.mjs'
+import { ADAPTERS, CLOCK, adapterOf } from '../src/sources/twse/adapters.mjs'
 import { REPORTS, DATASETS as REPORT_DATASETS } from '../src/sources/twse/reports.mjs'
 import { DATASETS } from '../src/datasets.mjs'
 import { CODES, STAT_NODATA, STAT_BEFORE, STAT_AFTER, t86Body, t86Expect, bfiBody, margnBody } from './tools/fixtureTwse.mjs'
@@ -77,6 +77,9 @@ describe('unit-twseAdapters', function() {
         assert.strictEqual(a.checkStored(buf({ stat: STAT_NODATA }), { state: 'closed' }, u, new Set()).ok, false)
         assert.strictEqual(a.checkStored(buf(t86Body('2026-11-27')), { state: 'unconfirmed' }, u, new Set()).ok, false)
         assert.strictEqual(a.checkStored(Buffer.from('<html>'), { state: 'data' }, u, new Set()).ok, false)
+        for (let state of Object.getOwnPropertyNames(Object.prototype)) {
+            assert.strictEqual(a.checkStored(buf({ stat: STAT_NODATA }), { state }, u, new Set()).ok, false, '類別為物件原型上之屬性名者不合')
+        }
         assert.strictEqual(a.classifyEmpty(u, { empty: 'noData' }), 'unconfirmed')
         assert.strictEqual(a.classifyEmpty(u, { empty: 'before' }), 'notListed')
         assert.strictEqual(a.classifyEmpty(u, { empty: 'after' }), 'outOfWindow')
@@ -123,6 +126,28 @@ describe('unit-twseAdapters', function() {
             let after = await listCalendar(`${ym}-01`, last, next)
             assert.deepStrictEqual([atEnd.asked, atEnd.failed, after.asked, after.failed], [[ym], [], [ym], [`${ym} calendar-noTradingDay`]], ym)
         }
+    })
+
+    it('H8 數值儲存格無法辨認之通知(adapterOf之note): 只於正文合格而有無法辨認之格時呼叫, 給報表名、格數與有內容之格數; 沒有者、全欄無法辨認(不合格)者與記號不呼叫; 未給note者同一報表恆為同一鉤子', function() {
+        //TX-SRC-TWSE-2、TX-SRC-TWSE-6
+        let calls = []
+        let day = '2026-11-27'
+        let a = adapterOf('T86', (...v) => calls.push(v))
+        let ck = (o, state = 'data') => a.checkStored(buf(o), { state }, { key: day }, null)
+        assert.deepStrictEqual([ck(t86Body(day, 2)).ok, ck({ stat: STAT_NODATA }, 'unconfirmed').ok, calls], [true, true, []])
+        let part = t86Body(day, 2)
+        part.data[0][3] = '1.5'
+        part.data[1][4] = '--'
+        let p = ck(part)
+        assert.deepStrictEqual([p.ok, p.parsed.sets.instStock.length, calls], [true, 2, [['T86', 1, 33]]])
+        let all = t86Body(day, 2)
+        all.data.forEach((r) => {
+            r[3] = '1.5'
+        })
+        assert.deepStrictEqual([ck(all), calls.length], [{ ok: false, parsed: null }, 1])
+        assert.deepStrictEqual(['T86', 'BFI82U', 'MI_MARGN'].map((r) => adapterOf(r) === ADAPTERS[r]), [true, true, true])
+        assert.deepStrictEqual([a === ADAPTERS.T86, a.report], [false, 'T86'])
+        assert.strictEqual(ADAPTERS.T86.checkStored(buf(part), { state: 'data' }, { key: day }, null).ok, true, '未給note者照收')
     })
 
     it('H6 資料集之兩處登錄一致(src/datasets.mjs之報表與範圍 = 報表之DATASETS, 鉤子之datasets含之); 各報表之最早日同README之資料集表', function() {

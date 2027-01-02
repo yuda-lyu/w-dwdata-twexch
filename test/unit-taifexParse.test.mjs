@@ -3,7 +3,7 @@ import fs from 'fs'
 import { parseFutures, FUTURES_FIELDS, FUTURES_NAMES } from '../src/sources/taifex/futures.mjs'
 import { parseInstitutional, INSTITUTIONAL_FIELDS, INSTITUTIONAL_NAMES } from '../src/sources/taifex/institutional.mjs'
 import { classifyBody, classifyStatus } from '../src/sources/taifex/adapters.mjs'
-import { readAlert, dayOfSlash } from '../src/sources/taifex/csv.mjs'
+import { readAlert, readTable, dayOfSlash, numOrNull, intOrNull, intOnly, pctOrNull } from '../src/sources/taifex/csv.mjs'
 import { monthOf, maxDay, minDay } from '../src/days.mjs'
 import toBig5 from './tools/big5.mjs'
 import { HEAD_FUT, HEAD_INST, alertPage } from './tools/fakeTaifex.mjs'
@@ -22,6 +22,13 @@ let respF = (...lines) => toBig5([HEAD_FUT, ...lines].join('\n') + '\n')
 let respI = (...lines) => toBig5([HEAD_INST, ...lines].join('\n') + '\n')
 let subF = (idx, v) => OKF.split(',').map((c, i) => (i === idx ? v : c)).join(',')
 let subI = (idx, v) => OKI.split(',').map((c, i) => (i === idx ? v : c)).join(',')
+
+//full3, 一列三大法人之資料補為同日同商品之三種身份別(來源每日每商品恆為3列)
+let full3 = (line) => ['自營商', '投信', '外資及陸資'].map((v) => line.replace('自營商', v))
+
+//cut, 本體自尾端少n個位元組; dropLast, 少最後一整列(斷點恰在前一列之換行之後)
+let cut = (b, n) => b.subarray(0, b.length - n)
+let dropLast = (b) => b.subarray(0, b.lastIndexOf(10, b.length - 2) + 1)
 
 
 describe('unit-taifexParse', function() {
@@ -127,10 +134,10 @@ describe('unit-taifexParse', function() {
         let why = (code, ...lines) => parseInstitutional(respI(...lines), { ...PI, code }).why
         assert.strictEqual(why('TXF', mxf), 'product', '要TXF而回小型臺指期貨')
         assert.strictEqual(why('TXF', OKI, mxf), 'product', '要TXF而回全部商品')
-        assert.strictEqual(why('MXF', mxf), '')
-        assert.strictEqual(why('TEF', OKI.replace('臺股期貨', '電子期貨')), '', '未實測之代號: 單一商品可')
+        assert.strictEqual(why('MXF', ...full3(mxf)), '')
+        assert.strictEqual(why('TEF', ...full3(OKI.replace('臺股期貨', '電子期貨'))), '', '未實測之代號: 單一商品可')
         assert.strictEqual(why('TEF', OKI.replace('臺股期貨', '電子期貨'), mxf), 'product')
-        assert.strictEqual(why('ALL', OKI, mxf), '')
+        assert.strictEqual(why('ALL', ...full3(OKI), ...full3(mxf)), '')
         assert.strictEqual(why('TXF', subI(2, '外資')), 'text')
         assert.strictEqual(why('TXF', subI(1, '')), 'text')
         assert.deepStrictEqual([subI(0, '2026/07/04'), subI(3, '1.5'), subI(3, '-'), subI(14, '9007199254740993')].map((l) => why('TXF', l)), ['date', 'number', 'number', 'number'])
@@ -172,6 +179,76 @@ describe('unit-taifexParse', function() {
         assert.deepStrictEqual(['2024/02/29', '2000/02/29', '2026/12/31', ' 2026/07/01 ', '0000/02/29'].map(dayOfSlash), ['2024-02-29', '2000-02-29', '2026-12-31', '2026-07-01', '0000-02-29'])
         let bad = ['2026/02/29', '1900/02/29', '2026/04/31', '2026/13/01', '2026/00/10', '2026/07/00', '2026-07-01', '2026/7/1', '20260701', '', '2026/07/01x', '2026-07/01']
         assert.deepStrictEqual(bad.map(dayOfSlash), bad.map(() => null))
+    })
+
+    it('T12 本體未收完(不以換行結尾)為truncated而重試: 期貨行情與三大法人之本體少1~5位元組(含斷在末欄之數字中間者, 欄數仍足而值已錯); 完整之本體與只有表頭者(空月)照收', function() {
+        //TX-SRC-TAIFEX-2、TX-SRC-TAIFEX-3: 來源之每列皆以換行結尾, 沒有者即未收完, 整份不合格
+        let f = fx('taifex-fut-TX-20260701-0703.csv')
+        let i = fx('taifex-inst-TXF-20260701-0703.csv')
+        let whyF = (b) => parseFutures(b, PF).why
+        let whyI = (b) => parseInstitutional(b, PI).why
+        assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map((n) => whyF(cut(f, n))), ['', ...Array(5).fill('truncated')])
+        assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map((n) => whyI(cut(i, n))), ['', ...Array(5).fill('truncated')])
+        for (let n of [1, 3, 5]) {
+            let c = classifyBody(cut(i, n), (b) => parseInstitutional(b, { ...PI, convert: false }), true)
+            assert.deepStrictEqual([c.kind, c.retry, c.code], ['unknownFormat', true, 'truncated'], '重試; 用盡只該月失敗')
+        }
+        //結尾為LF之本體同此判定
+        let lf = toBig5(`${HEAD_FUT}\n${OKF}\n`, 'lf')
+        assert.deepStrictEqual([whyF(lf), whyF(cut(lf, 1))], ['', 'truncated'])
+        //只有表頭: 有換行(來源之空月)、無換行、換行只收到CR者皆為0列
+        for (let [head, parse, p] of [[HEAD_FUT, parseFutures, PF], [HEAD_INST, parseInstitutional, PI]]) {
+            let h = toBig5(`${head}\n`)
+            assert.deepStrictEqual([h, cut(h, 1), cut(h, 2)].map((b) => [parse(b, p).ok, parse(b, p).n]), [[true, 0], [true, 0], [true, 0]])
+        }
+        //兩資料集共用之readTable
+        let t = (s) => readTable(toBig5(s, 'lf'), ['a', 'b'], false)
+        assert.deepStrictEqual([t('a,b\n1,2\n'), t('a,b\n1,2')], [{ ok: true, why: '', rows: [['1', '2']] }, { ok: false, why: 'truncated', rows: null }])
+    })
+
+    it('T13 三大法人每日每商品須有三種身份別: 少一列(斷點恰在換行之後者, 換行之判定看不出)、整日只有一種、同一身份別重複而少另一種、ALL之其中一種商品不全者皆為truncated; 商品不符者仍為product(不重試)', function() {
+        //TX-SRC-TAIFEX-2: 來源每日每商品恆為3列(實查), 缺列即未收完
+        let i = fx('taifex-inst-TXF-20260701-0703.csv')
+        let why = (code, ...lines) => parseInstitutional(respI(...lines), { ...PI, code }).why
+        let one = dropLast(i)
+        assert.deepStrictEqual([one[one.length - 1], parseInstitutional(one, PI).why, parseInstitutional(dropLast(one), PI).why], [10, 'truncated', 'truncated'])
+        let [a, b, c] = full3(OKI)
+        assert.deepStrictEqual([why('TXF', a, b, c), why('TXF', c, a, b)], ['', ''], '齊全者照收, 與列序無關')
+        assert.deepStrictEqual([why('TXF', b, c), why('TXF', a, c), why('TXF', a, b), why('TXF', a), why('TXF', a, a, b)], Array(5).fill('truncated'))
+        let day2 = full3(OKI.replace('2026/07/01', '2026/07/02'))
+        assert.deepStrictEqual([why('TXF', a, b, c, ...day2), why('TXF', a, b, ...day2), why('TXF', a, b, c, day2[0], day2[2])], ['', 'truncated', 'truncated'], '逐日各自判定')
+        let mxf = full3(OKI.replace('臺股期貨', '小型臺指期貨'))
+        assert.deepStrictEqual([why('ALL', a, b, c, ...mxf), why('ALL', a, b, c, mxf[0], mxf[1]), why('ALL', a, b, mxf[2])], ['', 'truncated', 'truncated'], '逐商品各自判定')
+        assert.strictEqual(why('TXF', mxf[0]), 'product')
+        let only = parseInstitutional(one, { ...PI, convert: false })
+        assert.deepStrictEqual(only, { ok: false, why: 'truncated', n: 0, keys: null, rows: null }, '整份不合格, 不回傳部分; 只驗(convert為false)亦同')
+    })
+
+    it('T14 交易時段只認「一般」與「盤後」: 值為物件原型上之屬性名者亦為不合格(session), 不得查到函數或物件', function() {
+        //TX-SRC-TAIFEX-2
+        let why = (v) => parseFutures(respF(subF(17, v)), PF).why
+        let keys = Object.getOwnPropertyNames(Object.prototype)
+        assert.ok(keys.includes('constructor') && keys.includes('toString') && keys.includes('__proto__'))
+        assert.deepStrictEqual(keys.map(why), keys.map(() => 'session'))
+        assert.deepStrictEqual([why('一般'), why('盤後')], ['', ''])
+    })
+
+    it('T15 負零為0: 各數值欄之轉換(小數、整數、百分比)與兩資料集之列皆不回傳-0; 其他負數不變', function() {
+        //TX-SRC-TAIFEX-1(回傳之值為數值; strictEqual視0與-0為不同)
+        assert.deepStrictEqual([numOrNull('-0'), numOrNull('-0.00'), intOrNull('-0'), intOnly('-0'), pctOrNull('-0.00%')], [0, 0, 0, 0, 0])
+        assert.deepStrictEqual([numOrNull('-0.5'), intOrNull('-88'), intOnly('-1088'), pctOrNull('-1.62%')], [-0.5, -88, -1088, -1.62])
+        let r = parseFutures(respF(subF(7, '-0').replace('0.97%', '-0.00%')), PF).rows[0]
+        assert.deepStrictEqual([r.change, r.changePct], [0, 0])
+        assert.strictEqual(parseInstitutional(respI(...full3(subI(7, '-0'))), PI).rows[0].tradeNet, 0)
+    })
+
+    it('T16 數值欄之範圍: 安全整數之上下限(正負9007199254740991)照收原值, 超出一者整份不合格(number)', function() {
+        //TX-SRC-TAIFEX-2
+        let m = '9007199254740991'
+        assert.deepStrictEqual([numOrNull, intOrNull, intOnly].map((f) => [f(m), f(`-${m}`)]), Array(3).fill([Number(m), -Number(m)]))
+        let run = (v) => parseInstitutional(respI(...full3(subI(7, v))), PI)
+        assert.deepStrictEqual([run(m).rows[0].tradeNet, run(`-${m}`).rows[0].tradeNet], [Number(m), -Number(m)])
+        assert.deepStrictEqual(['9007199254740992', '-9007199254740992'].map((v) => run(v).why), ['number', 'number'])
     })
 
 })

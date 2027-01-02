@@ -1,5 +1,6 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import { ADAPTERS as TWSE, SOURCE as TWSE_SOURCE, ENDPOINT as TWSE_ENDPOINT } from './sources/twse/adapters.mjs'
+import { adapterOf as twseOf, SOURCE as TWSE_SOURCE, ENDPOINT as TWSE_ENDPOINT } from './sources/twse/adapters.mjs'
 import { adapterOf as taifexOf, SOURCE as TAIFEX_SOURCE, ENDPOINT as TAIFEX_ENDPOINT, checkFuturesCode, checkInstCode } from './sources/taifex/adapters.mjs'
 
 
@@ -14,12 +15,12 @@ let SOURCES = {
 }
 
 
-//DATASETS, 各資料集: source為來源代號, adapterOf(code)回傳報表之鉤子, scope為'stock'(每日每檔一列; readData之symbol選代號)、'market'(每日一列)或'code'(依指定之代號; readData之symbol不給), checkCode為代號之檢測(回傳正規化之代號或null; null為不需代號), descCode為代號之種類描述
+//DATASETS, 各資料集: source為來源代號, adapterOf(code, note)回傳報表之鉤子(note為證交所報表之數值儲存格無法辨認時之通知, 見該來源之makeReport; 未給者同一報表恆為同一物件), scope為'stock'(每日每檔一列; readData之symbol選代號)、'market'(每日一列)或'code'(依指定之代號; readData之symbol不給), checkCode為代號之檢測(回傳正規化之代號或null; null為不需代號), descCode為代號之種類描述
 let DATASETS = {
-    instStock: { source: TWSE_SOURCE, adapterOf: () => TWSE.T86, scope: 'stock', checkCode: null },
-    instMarket: { source: TWSE_SOURCE, adapterOf: () => TWSE.BFI82U, scope: 'market', checkCode: null },
-    marginStock: { source: TWSE_SOURCE, adapterOf: () => TWSE.MI_MARGN, scope: 'stock', checkCode: null },
-    marginMarket: { source: TWSE_SOURCE, adapterOf: () => TWSE.MI_MARGN, scope: 'market', checkCode: null },
+    instStock: { source: TWSE_SOURCE, adapterOf: (code, note) => twseOf('T86', note), scope: 'stock', checkCode: null },
+    instMarket: { source: TWSE_SOURCE, adapterOf: (code, note) => twseOf('BFI82U', note), scope: 'market', checkCode: null },
+    marginStock: { source: TWSE_SOURCE, adapterOf: (code, note) => twseOf('MI_MARGN', note), scope: 'stock', checkCode: null },
+    marginMarket: { source: TWSE_SOURCE, adapterOf: (code, note) => twseOf('MI_MARGN', note), scope: 'market', checkCode: null },
     futures: { source: TAIFEX_SOURCE, adapterOf: (code) => taifexOf('futures', code), scope: 'code', checkCode: checkFuturesCode, descCode: 'a futures code like \'TX\' or \'MTX\'' },
     instFutures: { source: TAIFEX_SOURCE, adapterOf: (code) => taifexOf('instFutures', code), scope: 'code', checkCode: checkInstCode, descCode: 'a futures product code like \'TXF\' or \'MXF\', or \'ALL\'' },
 }
@@ -39,17 +40,6 @@ let ownData = (o, k) => {
 }
 
 
-//isObj, 一般物件(判型拋錯為false)
-let isObj = (v) => {
-    try {
-        return isPlainObj(v)
-    }
-    catch (err) {
-        return false
-    }
-}
-
-
 /**
  * 檢測一個資料集之指定(內部使用)：字串須為已知之資料集名稱；一般物件取其自有資料屬性dataset與code(dataset同字串之規則；需代號之資料集須給合格之code，不需者code須為undefined或null)。不合即拋(訊息不帶輸入值)。
  *
@@ -61,8 +51,7 @@ let isObj = (v) => {
 let parseTarget = (v, label) => {
     let name = v
     let code
-    let isO = isObj(v)
-    if (isO) {
+    if (isPlainObj(v)) {
         name = ownData(v, 'dataset')
         code = ownData(v, 'code')
     }
@@ -85,7 +74,7 @@ let parseTarget = (v, label) => {
 
 
 /**
- * 檢測資料集之指定或其陣列(內部使用)：allowArray為true時可為非空陣列(元素依parseTarget，訊息帶索引'dataset[i]'；同名同代號者去重複，保留首次之次序)。
+ * 檢測資料集之指定或其陣列(內部使用)：allowArray為true時可為非空陣列(每個元素只讀一次，依parseTarget檢測，訊息帶索引'dataset[i]'；同名同代號者去重複，保留首次之次序)。
  *
  * @function parseTargets
  * @param {*} v - 指定或其陣列
@@ -93,29 +82,14 @@ let parseTarget = (v, label) => {
  * @returns {Array} 回傳 [{ name, code, def }]
  */
 let parseTargets = (v, allowArray) => {
-    let isArr = false
-    try {
-        isArr = Array.isArray(v)
-    }
-    catch (err) {
-        throw new Error(`invalid dataset: must be ${DESC_DATASET}`) //已撤銷之Proxy
-    }
-    if (!isArr) {
+    if (typeof v === 'string' || (isPlainObj(v) && !Array.isArray(v))) { //無原型之陣列亦為isPlainObj
         return [parseTarget(v, 'dataset')]
     }
     if (!allowArray) {
         throw new Error(`invalid dataset: must be ${DESC_DATASET}`)
     }
-    let arr = null
-    try {
-        arr = Array.from(v)
-    }
-    catch (err) {
-        throw new Error('invalid dataset: must be a readable array')
-    }
-    if (arr.length === 0) {
-        throw new Error(`invalid dataset: must be ${DESC_DATASET}, or a non-empty array of them`)
-    }
+    let rd = getOptReader('w-dwdata-twexch', { dataset: v }, { names: { dataset: 'dataset' } })
+    let arr = rd.strictArr('dataset', rd.REQUIRED, { min: 1 }, `${DESC_DATASET}, or a non-empty array of them`) //元素不在此檢測: 代號之訊息須指到'dataset[i].code'
     let r = []
     let seen = new Set()
     arr.forEach((x, i) => {

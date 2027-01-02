@@ -3,7 +3,7 @@ import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 
 
 //reports, 證交所公開報表之定義與解析(來源轉接層; 純函數, 不連網、不寫檔): 端點、各報表之路徑與最早日、stat之分類、欄名與列名之對應、各期之完整欄組、數值之解析
-//資料口徑(原則3: 遇歧義收嚴、不靜默擇一): 定義不同之欄分鍵(外資、外資及陸資、外陸資(不含外資自營商)各為一組鍵, 不併為同一鍵); 欄名須恰為已知各期之完整欄組之一; 回應之date須存在且與請求相符; 數值超出安全整數判格式未知
+//資料口徑(原則3: 遇歧義收嚴、不靜默擇一): 定義不同之欄分鍵(外資、外資及陸資、外陸資(不含外資自營商)各為一組鍵, 不併為同一鍵); 欄名須恰為已知各期之完整欄組之一; 回應之date須存在且與請求相符; 數值超出安全整數、某數值欄之值全部無法辨認者判格式未知
 
 
 //ENDPOINT, 證交所公開報表之網址(含到rwd/zh/; 非官方API之網頁資料介面, 無服務保證)
@@ -156,6 +156,54 @@ let toNum = (v) => {
 }
 
 
+//RE_NO_DATA, 來源表示無資料之儲存格(去首尾空白後): 空字串或只含半形減號(如'--')
+let RE_NO_DATA = /^-*$/
+
+
+//isNoData, 儲存格是否為無資料(JSON之null、空白或無資料之符號), 有別於無法辨認之內容
+let isNoData = (v) => {
+    return v === null || (typeof v === 'string' && RE_NO_DATA.test(v.trim()))
+}
+
+
+/**
+ * 一份報表之數值儲存格之轉換與計數(內部使用)：read(col, v)將數值欄col之一格轉為數值(同toNum)並依欄計數，無資料之格(isNoData)不計；stat()彙總為 { broken, nInvalid, nCell }：
+ * broken為有欄其有內容之格全部無法辨認(來源改了數值之寫法，呼叫端判格式未知；值全為null而照存會使資料靜默缺漏)，nInvalid為無法辨認之格數，nCell為有內容之格數。
+ *
+ * @function createCells
+ * @returns {Object} 回傳 { read, stat }
+ */
+let createCells = () => {
+    let cols = new Map()
+    let read = (col, v) => {
+        let n = toNum(v)
+        if (n === null && isNoData(v)) {
+            return null
+        }
+        let c = cols.get(col)
+        if (c === undefined) {
+            c = { nInvalid: 0, nCell: 0 }
+            cols.set(col, c)
+        }
+        c.nCell++
+        if (n === null) {
+            c.nInvalid++
+        }
+        return n
+    }
+    let stat = () => {
+        let r = { broken: false, nInvalid: 0, nCell: 0 }
+        for (let c of cols.values()) {
+            r.broken = r.broken || c.nInvalid === c.nCell
+            r.nInvalid += c.nInvalid
+            r.nCell += c.nCell
+        }
+        return r
+    }
+    return { read, stat }
+}
+
+
 //toText, 來源之文字儲存格: 字串去首尾空白, 非字串為null
 let toText = (v) => {
     return typeof v === 'string' ? v.trim() : null
@@ -182,7 +230,7 @@ let sameSet = (a, b) => {
 
 //fail, 解析失敗(why為固定之代碼, 不帶來源之值)
 let fail = (why) => {
-    return { ok: false, why, sets: null, counts: null, keys: null, nInvalid: 0 }
+    return { ok: false, why, sets: null, counts: null, keys: null }
 }
 
 
@@ -197,14 +245,14 @@ let nulls = (keys) => {
 
 
 /**
- * 解析三大法人買賣超日報(T86；內部使用)：欄名(不論次序)須恰為T86_SETS之一；各列之長度同欄數，代號(去首尾空白)非空且不重複；數值合於格式而超出安全整數者失敗('unsafeInt')。
- * 回傳之各列為 { time, code, name, ...INST_STOCK_KEYS }，該期無之欄為null，儲存格不合數值格式者為null並計入nInvalid。codes為Set時只轉換代號在其中之列(其餘列仍驗結構)；counts.instStock為全部之列數。
+ * 解析三大法人買賣超日報(T86；內部使用)：欄名(不論次序)須恰為T86_SETS之一；各列之長度同欄數，代號(去首尾空白)非空且不重複；數值合於格式而超出安全整數者失敗('unsafeInt')，某數值欄有內容之格全部不合數值格式者失敗('number')。
+ * 回傳之各列為 { time, code, name, ...INST_STOCK_KEYS }，該期無之欄為null，儲存格不合數值格式者為null(無資料者除外，計入nInvalid)。codes為Set時只轉換代號在其中之列(其餘列仍驗結構)；counts.instStock為全部之列數。
  *
  * @function parseT86
  * @param {Object} raw - 來源回應 { fields, data }
  * @param {String} day - 日期'YYYY-MM-DD'
  * @param {Set|null} [codes=null] - 只轉換之代號
- * @returns {Object} 回傳 { ok, why, sets: { instStock }, counts: { instStock }, keys(全部列之代號，依來源之列序；不受codes影響，供依鍵提交), nInvalid }
+ * @returns {Object} 回傳 { ok, why, sets: { instStock }, counts: { instStock }, keys(全部列之代號，依來源之列序；不受codes影響，供依鍵提交), nInvalid(無法辨認之數值格數), nCell(有內容之數值格數) }
  */
 let parseT86 = (raw, day, codes = null) => {
     let fields = raw.fields
@@ -221,7 +269,7 @@ let parseT86 = (raw, day, codes = null) => {
     let time = `${day}T00:00:00`
     let seen = new Set()
     let rows = []
-    let nInvalid = 0
+    let cells = createCells()
     for (let r of raw.data) {
         if (!Array.isArray(r) || r.length !== fields.length) {
             return fail('rowShape')
@@ -243,12 +291,9 @@ let parseT86 = (raw, day, codes = null) => {
                 }
                 continue
             }
-            let v = toNum(r[idx[k]])
+            let v = cells.read(k, r[idx[k]])
             if (v === UNSAFE) {
                 return fail('unsafeInt')
-            }
-            if (v === null) {
-                nInvalid++
             }
             if (use) {
                 o[k] = v
@@ -258,18 +303,22 @@ let parseT86 = (raw, day, codes = null) => {
             rows.push(o)
         }
     }
-    return { ok: true, why: '', sets: { instStock: rows }, counts: { instStock: raw.data.length }, keys: [...seen], nInvalid }
+    let { broken, nInvalid, nCell } = cells.stat()
+    if (broken) {
+        return fail('number')
+    }
+    return { ok: true, why: '', sets: { instStock: rows }, counts: { instStock: raw.data.length }, keys: [...seen], nInvalid, nCell }
 }
 
 
 /**
  * 解析三大法人買賣金額統計表(BFI82U；內部使用)：欄須恰為BFI82U_FIELDS；列名(不論次序)須恰為BFI82U_SETS之一。
- * 回傳一列 { time, ...INST_MARKET_KEYS }(單位：元)，該期無之列為null，儲存格不合數值格式者為null並計入nInvalid；超出安全整數者失敗。
+ * 回傳一列 { time, ...INST_MARKET_KEYS }(單位：元)，該期無之列為null，儲存格不合數值格式者為null(無資料者除外，計入nInvalid)；超出安全整數者、某數值欄有內容之格全部不合數值格式者失敗。
  *
  * @function parseBFI82U
  * @param {Object} raw - 來源回應 { fields, data }
  * @param {String} day - 日期'YYYY-MM-DD'
- * @returns {Object} 回傳 { ok, why, sets: { instMarket }, counts: { instMarket }, keys(各列之鍵之前綴，如'dealer'、'total'), nInvalid }
+ * @returns {Object} 回傳 { ok, why, sets: { instMarket }, counts: { instMarket }, keys(各列之鍵之前綴，如'dealer'、'total'), nInvalid, nCell }
  */
 let parseBFI82U = (raw, day) => {
     if (!sameArr(raw.fields, BFI82U_FIELDS) || !Array.isArray(raw.data)) {
@@ -285,21 +334,24 @@ let parseBFI82U = (raw, day) => {
         return fail('unknownRow')
     }
     let o = { time: `${day}T00:00:00`, ...nulls(INST_MARKET_KEYS) }
-    let nInvalid = 0
+    let cells = createCells()
     let keys = []
     for (let r of raw.data) {
         let p = BFI82U_ROWS.get(toText(r[0]))
         keys.push(p)
-        let vs = [toNum(r[1]), toNum(r[2]), toNum(r[3])]
+        let vs = [1, 2, 3].map((i) => cells.read(i, r[i]))
         if (vs.includes(UNSAFE)) {
             return fail('unsafeInt')
         }
-        nInvalid += vs.filter((v) => v === null).length
         o[`${p}Buy`] = vs[0]
         o[`${p}Sell`] = vs[1]
         o[`${p}Net`] = vs[2]
     }
-    return { ok: true, why: '', sets: { instMarket: [o] }, counts: { instMarket: 1 }, keys, nInvalid }
+    let { broken, nInvalid, nCell } = cells.stat()
+    if (broken) {
+        return fail('number')
+    }
+    return { ok: true, why: '', sets: { instMarket: [o] }, counts: { instMarket: 1 }, keys, nInvalid, nCell }
 }
 
 
@@ -320,13 +372,13 @@ let sameGroups = (g) => {
  * 解析融資融券彙總(MI_MARGN；內部使用)：tables須為陣列且每個表皆為一般物件；須恰有一個標題含'信用交易統計'之表與一個標題含'融資融券彙總'之表。
  * 信用交易統計：欄須恰為MARGN_SUM_FIELDS，列名須恰為融資(交易單位)、融券(交易單位)、融資金額(仟元)各一，回傳一列 { time, ...MARGIN_MARKET_KEYS }。
  * 融資融券彙總：欄須恰為MARGN_STOCK_FIELDS且分組須恰為股票2、融資6、融券6、資券互抵1、註記1，各列之代號非空且不重複，回傳之各列為 { time, code, name, ...MARGIN_STOCK_KEYS, note }；個股表無列者仍成功(counts.marginStock為0，該資料集於該日無列)。codes為Set時只轉換代號在其中之列。
- * 儲存格不合數值格式者為null並計入nInvalid；超出安全整數者失敗。
+ * 儲存格不合數值格式者為null(無資料者除外，計入nInvalid)；超出安全整數者、任一表之某數值欄有內容之格全部不合數值格式者失敗。
  *
  * @function parseMI_MARGN
  * @param {Object} raw - 來源回應 { tables }
  * @param {String} day - 日期'YYYY-MM-DD'
  * @param {Set|null} [codes=null] - 只轉換之代號
- * @returns {Object} 回傳 { ok, why, sets: { marginStock, marginMarket }, counts, keys('sum:<前綴>'與'stk:<代號>'；不受codes影響), nInvalid }
+ * @returns {Object} 回傳 { ok, why, sets: { marginStock, marginMarket }, counts, keys('sum:<前綴>'與'stk:<代號>'；不受codes影響), nInvalid, nCell }
  */
 let parseMI_MARGN = (raw, day, codes = null) => {
     if (!Array.isArray(raw.tables) || !raw.tables.every((t) => isPlainObj(t))) {
@@ -338,7 +390,7 @@ let parseMI_MARGN = (raw, day, codes = null) => {
         return fail('missingTable')
     }
     let time = `${day}T00:00:00`
-    let nInvalid = 0
+    let cells = createCells()
 
     //信用交易統計
     if (!sameArr(tSum.fields, MARGN_SUM_FIELDS) || !Array.isArray(tSum.data)) {
@@ -360,12 +412,9 @@ let parseMI_MARGN = (raw, day, codes = null) => {
         seen.add(p)
         let ks = ['Buy', 'Sell', 'Redeem', 'Prev', 'Balance']
         for (let i = 0; i < ks.length; i++) {
-            let v = toNum(r[i + 1])
+            let v = cells.read(`sum:${i}`, r[i + 1])
             if (v === UNSAFE) {
                 return fail('unsafeInt')
-            }
-            if (v === null) {
-                nInvalid++
             }
             m[`${p}${ks[i]}`] = v
         }
@@ -395,12 +444,9 @@ let parseMI_MARGN = (raw, day, codes = null) => {
         let use = codes === null || codes.has(code)
         let o = use ? { time, code, name: toText(r[1]) } : null
         for (let i = 0; i < MARGIN_STOCK_KEYS.length; i++) {
-            let v = toNum(r[i + 2])
+            let v = cells.read(`stk:${i}`, r[i + 2])
             if (v === UNSAFE) {
                 return fail('unsafeInt')
-            }
-            if (v === null) {
-                nInvalid++
             }
             if (use) {
                 o[MARGIN_STOCK_KEYS[i]] = v
@@ -411,8 +457,12 @@ let parseMI_MARGN = (raw, day, codes = null) => {
             rows.push(o)
         }
     }
+    let { broken, nInvalid, nCell } = cells.stat()
+    if (broken) {
+        return fail('number')
+    }
     let keys = [...[...seen].map((p) => `sum:${p}`), ...[...codesSeen].map((c) => `stk:${c}`)]
-    return { ok: true, why: '', sets: { marginStock: rows, marginMarket: [m] }, counts: { marginStock: tStk.data.length, marginMarket: 1 }, keys, nInvalid }
+    return { ok: true, why: '', sets: { marginStock: rows, marginMarket: [m] }, counts: { marginStock: tStk.data.length, marginMarket: 1 }, keys, nInvalid, nCell }
 }
 
 
@@ -506,7 +556,7 @@ let decodeBody = (body) => {
  * @param {Object} data - 來源回應(已解碼)
  * @param {String} key - 日期'YYYY-MM-DD'(FMTQIK為月份'YYYY-MM')
  * @param {Set|null} [codes=null] - 只轉換之代號
- * @returns {Object} 回傳 { ok, why, sets, counts, nInvalid } 或FMTQIK之 { ok, why, days }
+ * @returns {Object} 回傳該報表之解析之回傳(日期不符者只有ok與why)，FMTQIK為 { ok, why, days }
  */
 let parseResponse = (report, data, key, codes = null) => {
     let day = report === 'FMTQIK' ? `${key}-01` : key

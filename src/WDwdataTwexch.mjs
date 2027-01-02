@@ -1,4 +1,4 @@
-import path from 'path'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import {
     runSave, runDownload, runRead, createSync,
     readerOf, rejectOpt, rejectProxy, readRun, readEndpoints, readFdWrite, readFdRead, readDayRange, readRefetch, checkName, checkTimes,
@@ -6,6 +6,7 @@ import {
 } from 'w-dwdata-source/src/WDwdataSource.mjs'
 import runtime from './runtime.mjs'
 import { SOURCES, parseTargets } from './datasets.mjs'
+import rootOf from './rootOf.mjs'
 import aggregateFutures from './sources/taifex/aggregate.mjs'
 
 
@@ -39,19 +40,44 @@ let DESC_SYMBOL = 'a TWSE-listed code like \'2330\', \'2330.TW\' or \'00878\''
 
 
 /**
+ * 數值儲存格無法辨認之提示(內部使用)：opt.debug為true時，來源之報表有部分數值儲存格不合數值格式(各列照收而該格為null；全欄皆不合者判格式未知，不經此)者，以選項之警告之同一出口(opt.funLog或console.warn)提示，每個報表至多一次(syncData之各輪合計)；訊息只含報表名與格數之比例，不含內容。
+ *
+ * @function createNote
+ * @param {String} fn - 入口之函數名
+ * @param {Function} rd - readerOf之回傳
+ * @returns {Function|null} 回傳(report, nInvalid, nCell)之函數，opt.debug不為true者為null
+ */
+let createNote = (fn, rd) => {
+    if (!rd.debug) {
+        return null
+    }
+    let done = new Set()
+    return (report, nInvalid, nCell) => {
+        if (done.has(report)) {
+            return
+        }
+        done.add(report)
+        let w = getOptReader(`${PKG} ${fn}`, { debug: true, funLog: rd.funLog }, { names: { [report]: `twse report[${report}]` }, warned: new Set() })
+        w.warn(report, `integers in all number cells (${nInvalid} of ${nCell} cells are not)`, 'null')
+    }
+}
+
+
+/**
  * 依資料集分組為報表(內部使用)：同一報表(同來源、同代號)之資料集合為一組，依首次出現之次序。
  *
  * @function groupByReport
  * @param {Array} targets - parseTargets之回傳
+ * @param {Function|null} note - createNote之回傳
  * @returns {Array} 回傳 [{ adapter, datasets }]
  */
-let groupByReport = (targets) => {
+let groupByReport = (targets, note) => {
     let m = new Map()
     for (let t of targets) {
         let a = t.def.adapterOf(t.code)
         let g = m.get(a)
         if (g === undefined) {
-            g = { adapter: a, datasets: [] }
+            g = { adapter: note === null ? a : t.def.adapterOf(t.code, note), datasets: [] }
             m.set(a, g)
         }
         g.datasets.push(t.name)
@@ -81,7 +107,7 @@ let readSave = (fn, name, dataset, opt) => {
     let { dayStart, dayEnd } = readDayRange(rd)
     let rf = readRefetch(rd)
     let run = readRun(rd, fn === 'syncData' ? SYNC_DEFAULTS : RUN_DEFAULTS)
-    return Object.freeze({ targets, endpoints, root: path.resolve(fdData, name), dayStart, dayEnd, ...rf, run })
+    return Object.freeze({ targets, endpoints, root: rootOf(fdData, name), dayStart, dayEnd, ...rf, run, note: createNote(fn, rd) })
 }
 
 
@@ -96,8 +122,9 @@ let readSave = (fn, name, dataset, opt) => {
  * @returns {Promise} resolve回傳底層之結果物件(見saveData)
  */
 let saveWithSettings = (s, signal = null, timers = runtime.timers) => {
-    return runSave(groupByReport(s.targets), {
+    return runSave(groupByReport(s.targets, s.note), {
         root: s.root,
+        rootName: 'opt.fdData',
         endpoints: s.endpoints,
         from: s.dayStart,
         to: s.dayEnd,
@@ -111,7 +138,7 @@ let saveWithSettings = (s, signal = null, timers = runtime.timers) => {
 
 
 /**
- * 檢測readData之代號(內部使用)：個股之資料集須為代號字串或非空之代號陣列(各為4~6位數字接可選之1個字母，可帶'.TW'，轉大寫且去後綴；陣列去重複保留首次之次序；元素之訊息帶索引)；全市場之資料集與依代號之資料集(期交所；代號在資料集之指定內)須為undefined或null。不合即拋(不帶輸入值)。
+ * 檢測readData之代號(內部使用)：個股之資料集須為代號字串或非空之代號陣列(各為4~6位數字接可選之1個字母，可帶'.TW'，轉大寫且去後綴；陣列之每個元素只讀一次，去重複保留首次之次序，元素之訊息帶索引)；全市場之資料集與依代號之資料集(期交所；代號在資料集之指定內)須為undefined或null。不合即拋(不帶輸入值)。
  *
  * @function checkSymbol
  * @param {String} scope - 'stock'、'market'或'code'
@@ -125,34 +152,17 @@ let checkSymbol = (scope, symbol) => {
         }
         return { codes: null, many: false }
     }
-    let one = (s, label) => {
-        let m = typeof s === 'string' ? RE_SYMBOL.exec(s) : null
-        if (m === null) {
-            throw new Error(`invalid ${label}: must be ${DESC_SYMBOL}`)
+    let isSymbol = (s) => typeof s === 'string' && RE_SYMBOL.test(s)
+    let codeOf = (s) => RE_SYMBOL.exec(s)[1].toUpperCase()
+    if (typeof symbol === 'string') {
+        if (!isSymbol(symbol)) {
+            throw new Error(`invalid symbol: must be ${DESC_SYMBOL}`)
         }
-        return m[1].toUpperCase()
+        return { codes: [codeOf(symbol)], many: false }
     }
-    let isArr = false
-    try {
-        isArr = Array.isArray(symbol)
-    }
-    catch (err) {
-        throw new Error(`invalid symbol: must be ${DESC_SYMBOL}, or a non-empty array of them`)
-    }
-    if (isArr) {
-        let arr = null
-        try {
-            arr = Array.from(symbol)
-        }
-        catch (err) {
-            throw new Error('invalid symbol: must be a readable array')
-        }
-        if (arr.length === 0) {
-            throw new Error(`invalid symbol: must be ${DESC_SYMBOL}, or a non-empty array of them`)
-        }
-        return { codes: [...new Set(arr.map((s, i) => one(s, `symbol[${i}]`)))], many: true }
-    }
-    return { codes: [one(symbol, 'symbol')], many: false }
+    let rd = getOptReader(PKG, { symbol }, { names: { symbol: 'symbol' } })
+    let arr = rd.strictArr('symbol', rd.REQUIRED, { check: isSymbol, desc: DESC_SYMBOL, min: 1 }, `${DESC_SYMBOL}, or a non-empty array of them`)
+    return { codes: [...new Set(arr.map(codeOf))], many: true }
 }
 
 
@@ -191,7 +201,8 @@ let WDwdataTwexch = () => {
      * @param {String} [opt.userAgent='Mozilla/5.0'] - User-Agent，無效改用預設
      * @param {Boolean} [opt.useShowLog=false] - 是否印出進度，無效改用預設
      * @param {Function} [opt.onTrace=null] - 觀察回調(凍結之事件物件；事件見w-dwdata-source)
-     * @param {Boolean} [opt.debug=false] - 為true時，執行參數無效而改用預設者經opt.funLog或console.warn警告
+     * @param {Boolean} [opt.debug=false] - 為true時，執行參數無效而改用預設者，以及證交所之報表有部分數值儲存格無法辨認者(該格為null；每次呼叫每個報表至多提示一次，只含報表名與格數)，經opt.funLog或console.warn警告
+     * @param {Function} [opt.funLog=null] - 警告之輸出函數(訊息、{ fn, reason, key })，未給或非函數者用console.warn
      * @returns {Promise} 回傳Promise，resolve回傳各列之陣列或undefined
      */
     let downloadData = async (dataset, timeStart, timeEnd, opt) => {
@@ -202,7 +213,7 @@ let WDwdataTwexch = () => {
         checkTimes(timeStart, timeEnd)
         let endpoints = readEndpoints(rd, ENDPOINT_DEFAULTS)
         let run = readRun(rd, RUN_DEFAULTS)
-        let adapter = t.def.adapterOf(t.code)
+        let adapter = t.def.adapterOf(t.code, createNote('downloadData', rd))
         let d = await runDownload(adapter, { endpoint: endpoints[adapter.source], from: timeStart, to: timeEnd, dataset: t.name, run, timers: runtime.timers })
         return d.ok ? d.rows : undefined
     }
@@ -219,7 +230,7 @@ let WDwdataTwexch = () => {
      * @param {String} name - 資料名稱分類(資料夾名；單一段之合法檔名)
      * @param {String|Object|Array} dataset - 資料集之指定(同downloadData)或其非空陣列
      * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)
-     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(寫入目標)；給了而無效即拒(空字串、純空白、含純空白之路徑段、含NUL；於Windows另含保留名如con、nul，以及以點或空白結尾之段)
+     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(寫入目標)；相對路徑依呼叫當時之工作目錄定案；給了而無效即拒(空字串、純空白、含純空白之路徑段、含NUL或孤立之代理碼元；於Windows另含保留名如con、nul，以點或空白結尾之段，以及含控制字元或<>:"|?*之段)
      * @param {String} [opt.dayStart] - 起日'YYYY-MM-DD'，預設為報表之最早日(T86為2012-05-02、BFI82U為2004-04-07、MI_MARGN為2001-01-02)；給了而無效即拒
      * @param {String} [opt.dayEnd] - 迄日'YYYY-MM-DD'(不得早於opt.dayStart)，預設為今日；給了而無效即拒
      * @param {Array} [opt.refetchDays=[]] - 不論已存與否皆重新請求之日(重驗來源之事後更正；其月之交易日曆亦重取)；給了而無效即拒
@@ -260,8 +271,8 @@ let WDwdataTwexch = () => {
      * @param {String} name - 資料名稱分類，同saveData
      * @param {String|Object} dataset - 資料集之指定，同downloadData
      * @param {String|Array|null} symbol - 個股之資料集為代號(如'2330'、'2330.TW'、'00878')或代號陣列(回傳之rows為 { 代號: 各列之陣列 }，代號為去後綴之大寫)；全市場之資料集為null或undefined
-     * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)；只讀下列各鍵與opt.debug、opt.funLog，不連網故不讀opt.proxy、opt.endpoint
-     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(只供讀取)；給了而無效(空字串、純空白、含純空白之路徑段、含NUL)改用預設(opt.debug時警告)
+     * @param {Object} [opt={}] - 可選參數，須為一般物件(undefined與null視為未給；非一般物件即拒)；只讀下列各鍵與opt.debug、opt.funLog(同downloadData)，不連網故不讀opt.proxy、opt.endpoint
+     * @param {String} [opt.fdData='./data'] - 儲存之根資料夾(只供讀取)；相對路徑依呼叫當時之工作目錄定案；給了而無效(空字串、純空白、含純空白之路徑段、含NUL)改用預設(opt.debug時警告)
      * @param {String} [opt.dayStart] - 只讀此日(含)以後，'YYYY-MM-DD'；給了而無效即拒
      * @param {String} [opt.dayEnd] - 只讀此日(含)以前，'YYYY-MM-DD'，不得早於opt.dayStart；給了而無效即拒
      * @returns {Promise} 回傳Promise，resolve回傳 { rows, missingDays }
@@ -274,8 +285,8 @@ let WDwdataTwexch = () => {
         let { codes, many } = checkSymbol(t.def.scope, symbol)
         let { dayStart, dayEnd } = readDayRange(rd)
         let fdData = readFdRead(rd)
-        let adapter = t.def.adapterOf(t.code)
-        let r = await runRead(adapter, { root: path.resolve(fdData, name), from: dayStart, to: dayEnd, dataset: t.name, codes: codes === null ? null : new Set(codes) })
+        let adapter = t.def.adapterOf(t.code, createNote('readData', rd))
+        let r = await runRead(adapter, { root: rootOf(fdData, name), rootName: 'opt.fdData', from: dayStart, to: dayEnd, dataset: t.name, codes: codes === null ? null : new Set(codes) })
         if (codes === null) {
             return { rows: r.rows, missingDays: r.missing }
         }

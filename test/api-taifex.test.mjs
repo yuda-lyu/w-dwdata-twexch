@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
+import crypto from 'crypto'
 import { createFakeTimers, traceAdvance } from 'w-dwdata-source/test/tools/fakeTimers.mjs'
 import { resetGates } from 'w-dwdata-source/test/tools/resetGates.mjs'
 import * as netGuard from 'w-dwdata-source/test/tools/netGuard.mjs'
@@ -420,6 +421,55 @@ describe('api-taifex', function() {
         let r2 = await wd.saveData('f16', TX, mk({ dayStart: '2026-09-01', dayEnd: '2026-09-30' }))
         assert.deepStrictEqual([r2.status, r2.nSaved], ['saved', 1])
         assert.deepStrictEqual((await wd.readData('f16', TX, null, mk())).rows, futOf('TX', '2026-09-01', '2026-09-30'))
+    })
+
+    it('F17 本體未收完(斷在末欄之數字中間, 或少三大法人之最後一列): 重試後收完者照存正確之值; 重試用盡者只該月失敗(unknownFormat)、不寫檔, 其他月照存; 已存之檔如此者readData拒絕, saveData重抓修復', async function() {
+        //TX-SRC-TAIFEX-2、TX-SRC-TAIFEX-3、TX-API-2
+        let M = '2026-09'
+        let full = instCsv(instOf('2026-09-01', '2026-09-30'))
+        let cutDigit = full.subarray(0, full.length - 3) //少換行與末欄之最後一位數字: 欄數仍足
+        let cutRow = full.subarray(0, full.lastIndexOf(10, full.length - 2) + 1) //斷點恰在換行之後: 少一列
+        assert.ok(/\d$/.test(cutDigit.toString('latin1')) && cutRow.toString('latin1').endsWith('\n') && cutRow.length < full.length)
+        for (let [k, body] of Object.entries({ digit: cutDigit, row: cutRow })) {
+            //第一次收不完, 第二次收完
+            let n = 0
+            server.reset()
+            server.override((r) => (monthOfReq(r) === M && ++n === 1 ? { body } : undefined))
+            let r1 = await wd.saveData(`f17-${k}`, TXF, mk({ dayStart: '2026-08-01', dayEnd: '2026-10-31', retryTimes: 1 }))
+            assert.deepStrictEqual([r1.status, r1.nSaved, r1.failed, server.reqs().map(monthOfReq)], ['saved', 3, [], ['2026-08', M, M, '2026-10']], k)
+            assert.deepStrictEqual((await wd.readData(`f17-${k}`, TXF, null, mk())).rows, instOf('2026-08-01', '2026-10-31'), k)
+            //皆收不完
+            server.reset()
+            server.override((r) => (monthOfReq(r) === M ? { body } : undefined))
+            let r2 = await wd.saveData(`f17b-${k}`, TXF, mk({ dayStart: '2026-08-01', dayEnd: '2026-10-31', retryTimes: 1 }))
+            assert.deepStrictEqual([r2.status, r2.halted, r2.nSaved, r2.failed.map((f) => [f.unit, f.kind, f.attempts])], ['failed', false, 2, [[M, 'unknownFormat', 2]]], k)
+            assert.strictEqual(fs.existsSync(fpOf(`f17b-${k}`, 'instFutures', 'TXF', M, 'body.gz')), false, k)
+            assert.strictEqual(await wd.downloadData(TXF, '2026-09-01', '2026-09-30', mk()), undefined, k)
+            //已存之檔(表頭與本體相符)
+            let fph = fpOf(`f17-${k}`, 'instFutures', 'TXF', M, 'head.json')
+            let h = JSON.parse(fs.readFileSync(fph, 'utf8'))
+            fs.writeFileSync(fpOf(`f17-${k}`, 'instFutures', 'TXF', M, 'body.gz'), zlib.gzipSync(body))
+            fs.writeFileSync(fph, JSON.stringify({ ...h, size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') }))
+            let e = await rejected(wd.readData(`f17-${k}`, TXF, null, mk()))
+            assert.ok(e.message.startsWith('invalid data file: ') && e.message.includes(`unit[${M}]`), k)
+            server.reset()
+            let r3 = await wd.saveData(`f17-${k}`, TXF, mk({ dayStart: '2026-08-01', dayEnd: '2026-10-31' }))
+            assert.deepStrictEqual([r3.status, r3.nSaved, server.reqs().map(monthOfReq)], ['saved', 1, [M]], k)
+            assert.deepStrictEqual((await wd.readData(`f17-${k}`, TXF, null, mk())).rows, instOf('2026-08-01', '2026-10-31'), k)
+        }
+    })
+
+    it('F18 opt.debug為true: 期交所之資料集照常下載、儲存(兩資料集一次給)、讀取, 各用其代號, 沒有提示', async function() {
+        //TX-SRC-TAIFEX-1、TX-SRC-TAIFEX-4
+        let msgs = []
+        let on = { debug: true, funLog: (m) => msgs.push(m), dayStart: '2026-10-01', dayEnd: '2026-10-31' }
+        let r = await wd.saveData('f18', [TX, TXF], mk(on))
+        assert.deepStrictEqual([r.status, r.nSaved, reqsOf().sort()], ['saved', 2, ['TX 2026/10/01-2026/10/31', 'TXF 2026/10/01-2026/10/31']])
+        assert.deepStrictEqual((await wd.readData('f18', TX, null, mk(on))).rows, futOf('TX', '2026-10-01', '2026-10-31'))
+        assert.deepStrictEqual((await wd.readData('f18', TXF, null, mk(on))).rows, instOf('2026-10-01', '2026-10-31'))
+        let { dayStart, dayEnd, ...dl } = on
+        assert.deepStrictEqual(await wd.downloadData(TXF, dayStart, dayEnd, mk(dl)), instOf('2026-10-01', '2026-10-31'))
+        assert.deepStrictEqual(msgs, [])
     })
 
 })

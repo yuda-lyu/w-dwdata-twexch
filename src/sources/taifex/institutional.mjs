@@ -18,7 +18,7 @@ let PRODUCTS = { TXF: '臺股期貨', MXF: '小型臺指期貨' }
 
 
 /**
- * 解析三大法人之CSV回應(內部使用)。逐列嚴格檢核，任一列不合格即整份不合格：日期為存在之曆日且在from至to之內、身份別為自營商、投信或外資及陸資、商品名稱非空、其餘各欄為安全範圍內之整數；表頭須恰為已知之15欄、資料列亦15欄。code不為'ALL'者，各列之商品名稱須只有一種(已實測之代號另須等於其名稱；防來源回全部商品而存入單一商品之資料夾)。不檢核淨額等於多減空(來源之衍生欄；契約金額之淨額與多減空之差實測為-2~+2)。
+ * 解析三大法人之CSV回應(內部使用)。逐列嚴格檢核，任一列不合格即整份不合格：日期為存在之曆日且在from至to之內、身份別為自營商、投信或外資及陸資、商品名稱非空、其餘各欄為安全範圍內之整數；表頭須恰為已知之15欄、資料列亦15欄。code不為'ALL'者，各列之商品名稱須只有一種(已實測之代號另須等於其名稱；防來源回全部商品而存入單一商品之資料夾)。每日每商品之三種身份別須齊全，少者為'truncated'(來源每日每商品恆為3列，缺列即本體未收完)。不檢核淨額等於多減空(來源之衍生欄；契約金額之淨額與多減空之差實測為-2~+2)。
  * 各列為 { time, product, investor, tradeLong, tradeLongAmount, tradeShort, tradeShortAmount, tradeNet, tradeNetAmount, oiLong, oiLongAmount, oiShort, oiShortAmount, oiNet, oiNetAmount }：time為'YYYY-MM-DDT00:00:00'；product、investor為來源之中文原文；口數之單位為口、契約金額為千元，淨額可為負。依日期遞增(同日維持來源之次序)。
  *
  * @function parseInstitutional
@@ -34,6 +34,7 @@ let parseInstitutional = (buf, p) => {
     let fail = (why) => ({ ok: false, why, n: 0, keys: null, rows: null })
     let want = p.code !== 'ALL' && Object.prototype.hasOwnProperty.call(PRODUCTS, p.code) ? PRODUCTS[p.code] : null
     let products = new Set()
+    let groups = new Map() //'日期|商品名稱' → 該日該商品已見之身份別
     let ids = []
     let rows = []
     for (let c of t.rows) {
@@ -55,13 +56,21 @@ let parseInstitutional = (buf, p) => {
             }
             r[FIELDS[i]] = v
         }
-        ids.push(`${date}|${product}|${investor}`)
+        let g = `${date}|${product}`
+        if (!groups.has(g)) {
+            groups.set(g, new Set())
+        }
+        groups.get(g).add(investor)
+        ids.push(`${g}|${investor}`)
         if (p.convert) {
             rows.push(r)
         }
     }
     if (p.code !== 'ALL' && (products.size > 1 || (want !== null && products.size === 1 && !products.has(want)))) {
         return fail('product')
+    }
+    if ([...groups.values()].some((s) => s.size < INVESTORS.size)) {
+        return fail('truncated')
     }
     let out = p.convert ? [...rows].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)) : null
     return { ok: true, why: '', n: t.rows.length, keys: keysOfIds(ids), rows: out }

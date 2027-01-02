@@ -17,8 +17,8 @@ let SOURCE = 'twse'
 let CLOCK = fixedOffsetClock(480)
 
 
-//MARKER_STAT, 記號之類別 → 其本體之stat分類
-let MARKER_STAT = { unconfirmed: 'noData', notListed: 'before' }
+//MARKER_STAT, 記號之類別 → 其本體之stat分類(以表頭檔之值查表, 故用Map)
+let MARKER_STAT = new Map([['unconfirmed', 'noData'], ['notListed', 'before']])
 
 
 /**
@@ -26,9 +26,10 @@ let MARKER_STAT = { unconfirmed: 'noData', notListed: 'before' }
  *
  * @function makeReport
  * @param {String} report - 報表
+ * @param {Function|null} [note=null] - 正文合格而有數值儲存格無法辨認時之通知(report, nInvalid, nCell)，null為不通知；取得與讀取之正文皆經checkStored，故只於該處呼叫
  * @returns {Object} 回傳defineAdapter之回傳
  */
-let makeReport = (report) => {
+let makeReport = (report, note = null) => {
     let def = REPORTS[report]
     let datasets = Object.keys(DATASETS).filter((k) => DATASETS[k].report === report)
 
@@ -89,9 +90,15 @@ let makeReport = (report) => {
                 return { ok: false, parsed: null }
             }
             let p = parseResponse(report, data, unit.key, codes)
-            return p.ok ? { ok: true, parsed: p } : { ok: false, parsed: null }
+            if (!p.ok) {
+                return { ok: false, parsed: null }
+            }
+            if (note !== null && p.nInvalid > 0) {
+                note(report, p.nInvalid, p.nCell)
+            }
+            return { ok: true, parsed: p }
         }
-        let want = MARKER_STAT[head.state]
+        let want = MARKER_STAT.get(head.state)
         return { ok: want !== undefined && ks === want, parsed: null }
     }
 
@@ -143,4 +150,8 @@ let ADAPTERS = {
 }
 
 
-export { SOURCE, ENDPOINT, CLOCK, makeReport, ADAPTERS }
+//adapterOf, 某報表(程式常數)之鉤子: 未給note者恆為同一物件(使同報表之資料集合為一組), 給了note者另建
+let adapterOf = (report, note = null) => (note === null ? ADAPTERS[report] : makeReport(report, note))
+
+
+export { SOURCE, ENDPOINT, CLOCK, makeReport, ADAPTERS, adapterOf }

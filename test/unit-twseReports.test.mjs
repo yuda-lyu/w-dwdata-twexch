@@ -40,6 +40,7 @@ describe('unit-twseReports', function() {
             assert.strictEqual(p.ok, true)
             assert.deepStrictEqual(p.sets.instStock, [0, 1, 2, 3].map((r) => t86Expect(day, r)))
             assert.deepStrictEqual(p.counts, { instStock: 4 })
+            assert.deepStrictEqual([p.why, p.nInvalid, p.nCell], ['', 0, 4 * (t86Body(day, 1).fields.length - 2)])
         }
         let p3 = parseT86(t86Body('2026-11-27', 2), '2026-11-27')
         assert.strictEqual(p3.sets.instStock[0].foreignBuy, null, '第3期無「外資」之鍵')
@@ -54,21 +55,77 @@ describe('unit-twseReports', function() {
         assert.deepStrictEqual(pe.sets.instStock, [], '空Set只驗不轉換')
     })
 
-    it('U3 parseT86: 儲存格不合數值格式者為null並計入nInvalid; 合於格式而超出安全整數者整日為unsafeInt', function() {
+    it('U3 parseT86: 部分儲存格不合數值格式者該格為null而整日照收, 無法辨認者計入nInvalid(空白、只含減號與JSON之null為無資料, 不計), nCell為有內容之格數; 合於格式而超出安全整數者整日為unsafeInt', function() {
         //TX-SRC-TWSE-2
         let b = t86Body('2026-11-27', 3)
         b.data[1][4] = '--'
         b.data[2][6] = ''
+        b.data[0][7] = null
+        b.data[1][8] = ' - '
+        let p0 = parseT86(b, '2026-11-27')
+        assert.deepStrictEqual([p0.ok, p0.nInvalid, p0.nCell], [true, 0, 3 * 17 - 4], '無資料之格不是無法辨認')
+        assert.strictEqual(p0.sets.instStock[1].foreignMainlandExDealerNet, null)
+        b.data[0][4] = '1.5'
+        b.data[2][5] = 12
         let p = parseT86(b, '2026-11-27')
-        assert.strictEqual(p.ok, true)
-        assert.strictEqual(p.nInvalid, 2)
-        assert.strictEqual(p.sets.instStock[1].foreignMainlandExDealerNet, null)
+        assert.deepStrictEqual([p.ok, p.nInvalid, p.nCell], [true, 2, 3 * 17 - 4])
+        assert.deepStrictEqual([p.sets.instStock[0].foreignMainlandExDealerNet, p.sets.instStock[2].foreignDealerBuy, p.sets.instStock[2].foreignDealerSell], [null, null, null])
+        let pc = parseT86(b, '2026-11-27', new Set(['2317']))
+        assert.deepStrictEqual([pc.nInvalid, pc.nCell], [2, 3 * 17 - 4], '計數不受codes影響')
         let b2 = t86Body('2026-11-27', 3)
         b2.data[2][5] = '9,007,199,254,740,993'
         assert.deepStrictEqual([parseT86(b2, '2026-11-27').ok, parseT86(b2, '2026-11-27').why], [false, 'unsafeInt'])
         let b3 = t86Body('2026-11-27', 3)
         b3.data[2][5] = '9,007,199,254,740,993'
         assert.strictEqual(parseT86(b3, '2026-11-27', new Set(['2330'])).why, 'unsafeInt', '未轉換之列亦驗安全整數')
+    })
+
+    it('U14 數值欄於該日有內容之格全部無法辨認者為格式未知(number): 三報表(MI_MARGN之兩表)整表改寫法(帶小數、JSON數值、全形逗號、帶單位)皆失敗, 只有一欄改寫法者亦失敗; 全為無資料(空白、減號、null)者照收; 欄內尚有一格可辨認者照收', function() {
+        //TX-SRC-TWSE-2: 值全為null而照存為靜默缺漏, 以格式未知處置(classifyTwseBody不重試; 該日失敗)
+        let day = '2026-11-27'
+        //各報表之數值格: [名稱, 產生本體, 取該表之各列, 首個與末個數值欄, 解析]
+        let tables = [
+            ['T86', () => t86Body(day, 3), (b) => b.data, 2, 18, (b, c) => parseT86(b, day, c)],
+            ['BFI82U', () => bfiBody(day), (b) => b.data, 1, 3, (b) => parseBFI82U(b, day)],
+            ['MI_MARGN', () => margnBody(day, 3), (b) => b.tables[0].data, 1, 5, (b, c) => parseMI_MARGN(b, day, c)],
+            ['MI_MARGN', () => margnBody(day, 3), (b) => b.tables[1].data, 2, 14, (b, c) => parseMI_MARGN(b, day, c)],
+        ]
+        let bad = [(s) => `${s}.00`, (s) => Number(s.replace(/,/g, '')), (s) => s.replace(/^/, '約'), (s) => `${s}張`]
+        let none = [() => '', () => ' ', () => '-', () => '--', () => null]
+        for (let [report, body, rowsOf, c0, c1, parse] of tables) {
+            //made, 將各列之第i欄(from~to)以f改寫; rowMax為只改前幾列
+            let made = (f, from, to, rowMax = Infinity) => {
+                let b = body()
+                for (let r of rowsOf(b).slice(0, rowMax)) {
+                    for (let i = from; i <= to; i++) {
+                        r[i] = f(r[i])
+                    }
+                }
+                return b
+            }
+            for (let f of bad) {
+                assert.deepStrictEqual([parse(made(f, c0, c1)).ok, parse(made(f, c0, c1)).why], [false, 'number'], `${report}整表`)
+                for (let i = c0; i <= c1; i++) {
+                    assert.strictEqual(parse(made(f, i, i)).why, 'number', `${report}只有第${i}欄`)
+                }
+                let n = rowsOf(body()).length
+                let part = parse(made(f, c0, c0, n - 1))
+                assert.deepStrictEqual([part.ok, part.nInvalid], [true, n - 1], `${report}該欄尚有一格可辨認`)
+            }
+            for (let f of none) {
+                let p = parse(made(f, c0, c1))
+                assert.deepStrictEqual([p.ok, p.nInvalid], [true, 0], `${report}全為無資料`)
+            }
+            assert.deepStrictEqual(classifyTwseBody(report, buf(made(bad[0], c0, c1)), day), { kind: 'unknownFormat', code: 'number', retry: false, result: null })
+        }
+        //欄內其餘為無資料而有內容者皆無法辨認: 沒有可辨認之格, 同為失敗; 只轉換部分代號者判定相同; 沒有列者照收
+        let mix = t86Body(day, 3)
+        mix.data.forEach((r, k) => {
+            r[2] = k === 0 ? '1.5' : '--'
+        })
+        assert.deepStrictEqual([parseT86(mix, day).why, parseT86(mix, day, new Set(['2317'])).why, parseT86(mix, day, new Set()).why], ['number', 'number', 'number'])
+        let empty = t86Body(day, 0)
+        assert.deepStrictEqual([parseT86(empty, day).ok, parseT86(empty, day).nCell], [true, 0])
     })
 
     it('U4 parseT86: 欄名須恰為已知三期之完整欄組之一(F11); 缺一欄、多一未知欄、重複欄、列長不符、代號空白或重複即失敗', function() {
@@ -78,7 +135,7 @@ describe('unit-twseReports', function() {
         let i = drop.fields.indexOf('投信買進股數')
         drop.fields.splice(i, 1)
         drop.data.forEach((r) => r.splice(i, 1))
-        assert.strictEqual(parseT86(drop, day).why, 'unknownField', '刪去投信一欄即失敗(草案為成功並填null)')
+        assert.deepStrictEqual(parseT86(drop, day), { ok: false, why: 'unknownField', sets: null, counts: null, keys: null }, '刪去投信一欄即失敗(草案為成功並填null)')
         let extra = t86Body(day, 2)
         extra.fields.push('未知欄')
         extra.data.forEach((r) => r.push('1'))
@@ -112,6 +169,7 @@ describe('unit-twseReports', function() {
             let p = parseBFI82U(bfiBody(day), day)
             assert.strictEqual(p.ok, true)
             assert.deepStrictEqual(p.sets.instMarket, [bfiExpect(day)])
+            assert.deepStrictEqual([p.why, p.counts, p.nInvalid, p.nCell], ['', { instMarket: 1 }, 0, 3 * bfiBody(day).data.length])
         }
         let p2 = parseBFI82U(bfiBody('2016-06-01'), '2016-06-01')
         assert.strictEqual(p2.sets.instMarket[0].foreignBuy, null, '第2期之外資及陸資不併入foreign')
@@ -145,6 +203,7 @@ describe('unit-twseReports', function() {
         assert.deepStrictEqual(p.sets.marginStock, [0, 1, 2, 3].map((r) => margnStockExpect(day, r)))
         assert.deepStrictEqual(p.sets.marginMarket, [margnMarketExpect(day)])
         assert.deepStrictEqual(p.counts, { marginStock: 4, marginMarket: 1 })
+        assert.deepStrictEqual([p.why, p.nInvalid, p.nCell], ['', 0, 3 * 5 + 4 * 13])
         let pc = parseMI_MARGN(margnBody(day, 4), day, new Set(['0050']))
         assert.deepStrictEqual(pc.sets.marginStock, [margnStockExpect(day, 2)])
     })

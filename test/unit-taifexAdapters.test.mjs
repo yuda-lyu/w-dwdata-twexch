@@ -40,7 +40,7 @@ describe('unit-taifexAdapters', function() {
     it('K2 單位鍵與分桶: 月份(YYYY-MM, 只收01~12月)、unitKeyOfDay取月、bucketOf取年; 同資料集同代號共用同一鉤子物件(同報表之資料集合為一組)', function() {
         //TX-SRC-TAIFEX-4
         let a = adapterOf('futures', 'TX')
-        assert.deepStrictEqual(['2026-07', '2026-13', '2026-00', '2026-7', '2026-07-01', 'x'].map((k) => a.isUnitKey(k)), [true, false, false, false, false, false])
+        assert.deepStrictEqual(['2026-07', '2026-13', '2026-00', '2026-7', '2026-07-01', 'x', '2026-07\n', ' 2026-07', '２０２６-07', '-2026-07', '2026/07', ''].map((k) => a.isUnitKey(k)), [true, ...Array(11).fill(false)])
         assert.deepStrictEqual([a.unitKeyOfDay('2026-07-31'), a.bucketOf('2026-07')], ['2026-07', '2026'])
         assert.strictEqual(adapterOf('futures', 'TX'), a)
         assert.notStrictEqual(adapterOf('futures', 'MTX'), a)

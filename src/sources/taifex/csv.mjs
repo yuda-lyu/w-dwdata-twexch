@@ -33,7 +33,7 @@ let readAlert = (buf) => {
  * @param {Buffer} buf - 回應本體(Big5)
  * @param {Array} names - 表頭之欄名
  * @param {Boolean} trailing - 資料列是否尾端多一個空欄
- * @returns {Object} 回傳 { ok, why, rows }：why為'notCsv'(空本體或首欄不是names[0]，如提示頁)、'unknownField'(表頭不是已知之完整欄組)、'truncated'(某列之欄數少於應有，如本體未收完)、'rowShape'(某列之欄數多於應有或尾端之欄非空)；rows為各資料列之欄陣列(未去空白)
+ * @returns {Object} 回傳 { ok, why, rows }：why為'notCsv'(空本體或首欄不是names[0]，如提示頁)、'unknownField'(表頭不是已知之完整欄組)、'truncated'(本體未收完：有表頭以外之內容而不以換行結尾，或某列之欄數少於應有)、'rowShape'(某列之欄數多於應有或尾端之欄非空)；rows為各資料列之欄陣列(未去空白)
  */
 let readTable = (buf, names, trailing) => {
     if (buf.length === 0) {
@@ -46,6 +46,10 @@ let readTable = (buf, names, trailing) => {
     }
     if (head.length !== names.length || names.some((n, i) => head[i] !== n)) {
         return { ok: false, why: 'unknownField', rows: null }
+    }
+    //來源之每列皆以換行結尾: 沒有者為本體未收完, 先於逐列之檢核判定(斷在最後一欄之數字中間者欄數仍足而值已錯; 只剩CR者亦同). 只有表頭者沒有資料列可斷, 不判
+    if (lines.length > 1 && lines[lines.length - 1] !== '') {
+        return { ok: false, why: 'truncated', rows: null }
     }
     let n = names.length + (trailing ? 1 : 0)
     let rows = []
@@ -74,10 +78,10 @@ let reNum = /^-?\d+(\.\d+)?$/
 let reInt = /^-?\d+$/
 let rePct = /^-?\d+(\.\d+)?%$/
 
-//safeNum, 數字字串轉數值: 超出安全整數之範圍者不合格(失真)
+//safeNum, 數字字串轉數值: 超出安全整數之範圍者不合格(失真); 加0使'-0'為0
 let safeNum = (s) => {
     let v = Number(s)
-    return Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER ? v : BAD
+    return Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER ? v + 0 : BAD
 }
 
 //numOrNull, 數字或'-'(無資料)或空字串: 回傳數值、null或BAD
